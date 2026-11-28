@@ -25,7 +25,6 @@ import {
   Search,
   Bell,
   ArrowLeft,
-  Radio,
   Award,
   AtSign,
   Phone,
