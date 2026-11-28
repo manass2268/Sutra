@@ -18,6 +18,7 @@ import {
   arrayRemove,
   deleteField,
 } from 'firebase/firestore';
+import { AlertCircle, X } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUsersPresence } from '../../hooks/useUserPresence';
@@ -37,14 +38,30 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const [messages, setMessages] = useState<Message[]>([]);
   const [myReadReceipts, setMyReadReceipts] = useState(true);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
+  const [restrictionNotice, setRestrictionNotice] = useState<string | null>(null);
   const [showRightPanel, setShowRightPanel] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
 
   const prevUnreadTotalRef = useRef<number | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeChat = chats.find((c) => c.id === activeChatId) || null;
+
+  const showRestrictionToast = (msg: string) => {
+    setRestrictionNotice(msg);
+    if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
+    noticeTimeoutRef.current = setTimeout(() => {
+      setRestrictionNotice(null);
+    }, 4000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
+    };
+  }, []);
 
   // Listen to current user's Read Receipts privacy preference
   useEffect(() => {
@@ -314,8 +331,20 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const handleCreateGroup = async (groupName: string, selectedUsers: AppUser[]) => {
     if (!currentUser || !groupName.trim() || selectedUsers.length === 0) return;
 
-    const mySnap = await getDoc(doc(db, 'users', currentUser.uid));
+    const [mySnap, sysSnap] = await Promise.all([
+      getDoc(doc(db, 'users', currentUser.uid)),
+      getDoc(doc(db, 'system', 'config')),
+    ]);
+
     const myData = mySnap.exists() ? mySnap.data() : {};
+    const isMeAdmin = myData.isAdmin === true || myData.role === 'admin';
+
+    if (!isMeAdmin && sysSnap.exists() && sysSnap.data().allowGroupCreation === false) {
+      setShowNewChatModal(false);
+      showRestrictionToast('Group creation is currently disabled by the Admin.');
+      return;
+    }
+
     const myUsername = myData.username || '';
     const myPhotoURL = myData.photoURL || currentUser.photoURL || '';
     const myDisplayName = myData.displayName || currentUser.displayName || 'You';
@@ -360,9 +389,32 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     setShowNewChatModal(false);
   };
 
-  // Send Message (with optional Quote Reply)
+  // Send Message (Enforces Admin Mute, Global Pause, Room Freeze & Quote Reply)
   const handleSendMessage = async (textToSend: string, replyTo?: ReplyPreview | null) => {
     if (!activeChatId || !activeChat || !currentUser) return;
+
+    const [meSnap, sysSnap] = await Promise.all([
+      getDoc(doc(db, 'users', currentUser.uid)),
+      getDoc(doc(db, 'system', 'config')),
+    ]);
+
+    const meData = meSnap.exists() ? meSnap.data() : {};
+    const isMeAdmin = meData.isAdmin === true || meData.role === 'admin';
+
+    if (!isMeAdmin) {
+      if (meData.isMuted === true) {
+        showRestrictionToast('Your messaging access is currently muted by the Admin.');
+        return;
+      }
+      if (sysSnap.exists() && sysSnap.data().allowMessaging === false) {
+        showRestrictionToast('Global messaging is temporarily paused by the Admin.');
+        return;
+      }
+      if ((activeChat as any).isLocked === true) {
+        showRestrictionToast('This chat room has been frozen by the Admin.');
+        return;
+      }
+    }
 
     handleTypingActivity(false);
 
@@ -453,6 +505,21 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
 
   return (
     <div className="h-full w-full bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative">
+      {/* Admin Governance Restriction Toast */}
+      {restrictionNotice && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] sm:w-auto px-4 py-3 rounded-2xl bg-[#1A0D0E] border border-red-500/35 text-xs font-semibold text-red-300 shadow-2xl flex items-center gap-2.5">
+          <AlertCircle size={16} className="text-red-400 shrink-0" />
+          <span className="flex-1">{restrictionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRestrictionNotice(null)}
+            className="text-red-400/70 hover:text-red-300"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       <ChatListSidebar
         chats={chats}
         activeChat={activeChat}

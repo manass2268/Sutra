@@ -1,7 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { signOut } from 'firebase/auth';
-import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  doc,
+  onSnapshot,
+  setDoc,
+  serverTimestamp,
+  collection,
+  query,
+  where,
+} from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTrackMyPresence } from '../../hooks/useUserPresence';
@@ -21,6 +29,8 @@ import {
   PanelLeftOpen,
   Megaphone,
   ShieldAlert,
+  Terminal,
+  Clock,
 } from 'lucide-react';
 import Logo from '../../assets/SUTRA-favicon-64.png';
 
@@ -30,6 +40,13 @@ interface NavConfig {
   icon: React.ReactNode;
   end?: boolean;
   isChats?: boolean;
+}
+
+interface IncomingAdminAlert {
+  id: string;
+  type: 'alert' | 'toast';
+  title: string;
+  message: string;
 }
 
 export default function DashboardLayout() {
@@ -46,7 +63,7 @@ export default function DashboardLayout() {
   const [liveDisplayName, setLiveDisplayName] = useState('');
   const [livePhotoURL, setLivePhotoURL] = useState('');
 
-  // Stealth Admin & System Config States
+  // Stealth Admin, Approval Gate & System Config States
   const [isAdminUser, setIsAdminUser] = useState(() => {
     const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
     const currentEmail = (user?.email || '').trim().toLowerCase();
@@ -55,13 +72,49 @@ export default function DashboardLayout() {
   const [broadcastText, setBroadcastText] = useState('');
   const [broadcastActive, setBroadcastActive] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [requireApproval, setRequireApproval] = useState(false);
+  const [approvalStatus, setApprovalStatus] = useState<'approved' | 'pending' | 'rejected'>(
+    'approved'
+  );
+
+  // Incoming Real-Time Push Alert / Toast State
+  const [incomingPush, setIncomingPush] = useState<IncomingAdminAlert | null>(null);
 
   const secretTapCountRef = useRef(0);
   const secretTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requireApprovalRef = useRef(false);
+  const sessionStartMsRef = useRef(Date.now());
+  const processedCmdIdsRef = useRef<Set<string>>(new Set());
 
   const isExpanded = isPinned || isHovered;
 
-  // Listen to current user profile, admin role, and suspension status
+  // 1. Listen to live global broadcast, maintenance & approval gate flags (`system/config`)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'system', 'config'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setBroadcastText(data.broadcastText || '');
+          setBroadcastActive(Boolean(data.broadcastActive));
+          setMaintenanceMode(Boolean(data.maintenanceMode));
+          const reqApp = Boolean(data.requireApproval);
+          setRequireApproval(reqApp);
+          requireApprovalRef.current = reqApp;
+        } else {
+          setBroadcastActive(false);
+          setMaintenanceMode(false);
+          setRequireApproval(false);
+          requireApprovalRef.current = false;
+        }
+      },
+      () => {}
+    );
+
+    return () => unsub();
+  }, []);
+
+  // 2. Listen to current user profile, admin role, approval status, and suspension lockout
   useEffect(() => {
     if (!user) return;
     const userRef = doc(db, 'users', user.uid);
@@ -93,6 +146,12 @@ export default function DashboardLayout() {
           data.role === 'admin';
         setIsAdminUser(adminFlag);
 
+        if (data.approvalStatus === 'pending' || data.approvalStatus === 'rejected') {
+          setApprovalStatus(data.approvalStatus);
+        } else {
+          setApprovalStatus('approved');
+        }
+
         if (data.username) {
           setUsername(data.username);
           setLiveDisplayName(data.displayName || user.displayName || 'User');
@@ -100,6 +159,10 @@ export default function DashboardLayout() {
         }
       } else {
         setIsAdminUser(isEmailMatch);
+        const initialApproval =
+          isEmailMatch || !requireApprovalRef.current ? 'approved' : 'pending';
+        setApprovalStatus(initialApproval);
+
         const base = (user.email?.split('@')[0] || 'user')
           .replace(/[^a-z0-9]/gi, '')
           .toLowerCase();
@@ -111,6 +174,8 @@ export default function DashboardLayout() {
             displayName: user.displayName || base,
             email: user.email || '',
             username: generated,
+            approvalStatus: initialApproval,
+            createdAt: serverTimestamp(),
           },
           { merge: true }
         );
@@ -120,26 +185,64 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
-  // Listen to live global broadcast & maintenance flags from system/config
+  // 3. Real-Time User Push Command Listener (`push_commands`)
   useEffect(() => {
+    if (!user) return;
+
+    const q = query(
+      collection(db, 'push_commands'),
+      where('targetUid', 'in', ['ALL', user.uid])
+    );
+
     const unsub = onSnapshot(
-      doc(db, 'system', 'config'),
+      q,
       (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          setBroadcastText(data.broadcastText || '');
-          setBroadcastActive(Boolean(data.broadcastActive));
-          setMaintenanceMode(Boolean(data.maintenanceMode));
-        } else {
-          setBroadcastActive(false);
-          setMaintenanceMode(false);
-        }
+        snap.docChanges().forEach(async (change) => {
+          if (change.type !== 'added') return;
+          const cmdId = change.doc.id;
+          if (processedCmdIdsRef.current.has(cmdId)) return;
+          processedCmdIdsRef.current.add(cmdId);
+
+          const data = change.doc.data();
+          const createdAtMs = typeof data.createdAtMs === 'number' ? data.createdAtMs : 0;
+
+          // Ignore historical commands from before this browser session opened
+          if (createdAtMs < sessionStartMsRef.current - 5000) return;
+
+          const isIssuedBySelf = data.issuedBy === user.uid;
+
+          if (data.type === 'alert' || data.type === 'toast') {
+            setIncomingPush({
+              id: cmdId,
+              type: data.type,
+              title: data.title || 'SUTRAA Admin Notice',
+              message: data.message || '',
+            });
+            if (data.type === 'toast') {
+              setTimeout(() => {
+                setIncomingPush((curr) => (curr?.id === cmdId ? null : curr));
+              }, 7000);
+            }
+          } else if (data.type === 'reload' && !isIssuedBySelf) {
+            window.location.reload();
+          } else if (data.type === 'redirect' && !isIssuedBySelf) {
+            navigate(data.message || '/dashboard');
+          } else if (data.type === 'force_logout' && !isIssuedBySelf) {
+            await setDoc(
+              doc(db, 'users', user.uid),
+              { isOnline: false, lastSeen: serverTimestamp() },
+              { merge: true }
+            ).catch(() => {});
+            await signOut(auth);
+            navigate('/login', { replace: true });
+          }
+        });
       },
       () => {}
     );
 
     return () => unsub();
-  }, []);
+  }, [user, navigate]);
 
   // Secret Keyboard Shortcut: Ctrl + Shift + A (Only works for admin)
   useEffect(() => {
@@ -216,6 +319,7 @@ export default function DashboardLayout() {
 
   const displayNameToShow = liveDisplayName || user?.displayName || 'User';
 
+  // Gate 1: Emergency Maintenance Lock
   if (maintenanceMode && !isAdminUser) {
     return (
       <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
@@ -238,8 +342,83 @@ export default function DashboardLayout() {
     );
   }
 
+  // Gate 2: Admin Signup Approval Queue (Auto-unlocks live when approved)
+  if (
+    !isAdminUser &&
+    (approvalStatus === 'pending' ||
+      approvalStatus === 'rejected' ||
+      (requireApproval && approvalStatus !== 'approved'))
+  ) {
+    return (
+      <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
+        <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85] mb-4">
+          {approvalStatus === 'rejected' ? <ShieldAlert size={30} /> : <Clock size={30} />}
+        </div>
+        <h1 className="text-xl font-bold tracking-wide">
+          {approvalStatus === 'rejected'
+            ? 'Access Request Declined'
+            : 'Waiting for Admin Approval'}
+        </h1>
+        <p className="text-sm text-gray-400 max-w-md mt-2">
+          {approvalStatus === 'rejected'
+            ? 'Your account access was not approved by the SUTRAA administrator.'
+            : 'Your account is currently in the verification queue. Once the Admin approves your request, this screen will unlock automatically.'}
+        </p>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="mt-6 px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 transition"
+        >
+          Sign Out
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex overflow-hidden font-sans">
+    <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex overflow-hidden font-sans relative">
+      {/* INCOMING REAL-TIME ADMIN POPUP MODAL */}
+      {incomingPush?.type === 'alert' && (
+        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85]">
+                <Terminal size={18} />
+              </div>
+              <h3 className="text-base font-bold text-white">{incomingPush.title}</h3>
+            </div>
+            <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-wrap">
+              {incomingPush.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setIncomingPush(null)}
+              className="w-full py-2.5 rounded-xl bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-xs font-bold transition"
+            >
+              Acknowledge
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* INCOMING REAL-TIME ADMIN TOAST BANNER */}
+      {incomingPush?.type === 'toast' && (
+        <div className="fixed top-5 right-5 z-[70] max-w-sm bg-[#0B221A] border border-[#00FF85]/40 rounded-2xl p-4 shadow-2xl flex items-start gap-3">
+          <Bell size={18} className="text-[#00FF85] shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-[#00FF85]">{incomingPush.title}</p>
+            <p className="text-xs text-gray-200 mt-0.5">{incomingPush.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIncomingPush(null)}
+            className="text-gray-400 hover:text-white"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {mobileOpen && (
         <div
           onClick={() => setMobileOpen(false)}
