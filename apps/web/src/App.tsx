@@ -2,6 +2,8 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { Analytics } from "@vercel/analytics/react";
 import { AuthProvider } from './contexts/AuthContext';
 
+import AdminRoute from './routes/AdminRoute';
+import SecretAdminPage from './pages/admin/SecretAdminPage';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -41,7 +43,9 @@ function App() {
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>
           </Route>
-
+          <Route element={<AdminRoute />}>
+            <Route path="/sutra-vault-x9" element={<SecretAdminPage />} />
+          </Route>
           {/* Global Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

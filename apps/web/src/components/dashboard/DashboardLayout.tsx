@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { signOut } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -19,6 +19,8 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  Megaphone,
+  ShieldAlert,
 } from 'lucide-react';
 import Logo from '../../assets/SUTRA-favicon-64.png';
 
@@ -44,19 +46,60 @@ export default function DashboardLayout() {
   const [liveDisplayName, setLiveDisplayName] = useState('');
   const [livePhotoURL, setLivePhotoURL] = useState('');
 
+  // Stealth Admin & System Config States
+  const [isAdminUser, setIsAdminUser] = useState(() => {
+    const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+    const currentEmail = (user?.email || '').trim().toLowerCase();
+    return Boolean(allowedEmail && currentEmail === allowedEmail);
+  });
+  const [broadcastText, setBroadcastText] = useState('');
+  const [broadcastActive, setBroadcastActive] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+
+  const secretTapCountRef = useRef(0);
+  const secretTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const isExpanded = isPinned || isHovered;
 
+  // Listen to current user profile, admin role, and suspension status
   useEffect(() => {
     if (!user) return;
     const userRef = doc(db, 'users', user.uid);
 
+    const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+    const currentEmail = (user.email || '').trim().toLowerCase();
+    const isEmailMatch = Boolean(allowedEmail && currentEmail === allowedEmail);
+
     const unsub = onSnapshot(userRef, async (snap) => {
-      if (snap.exists() && snap.data().username) {
+      if (snap.exists()) {
         const data = snap.data();
-        setUsername(data.username);
-        setLiveDisplayName(data.displayName || user.displayName || 'User');
-        setLivePhotoURL(data.photoURL || user.photoURL || '');
+
+        // Instant session lockout if suspended from Secret Admin Panel
+        if (data.isSuspended === true && !isEmailMatch) {
+          await setDoc(
+            userRef,
+            { isOnline: false, lastSeen: serverTimestamp() },
+            { merge: true }
+          ).catch(() => {});
+          await signOut(auth);
+          navigate('/login', { replace: true });
+          return;
+        }
+
+        const adminFlag =
+          isEmailMatch ||
+          data.isAdmin === true ||
+          data.isAdmin === 'true' ||
+          data.role === 'admin';
+        setIsAdminUser(adminFlag);
+
+        if (data.username) {
+          setUsername(data.username);
+          setLiveDisplayName(data.displayName || user.displayName || 'User');
+          setLivePhotoURL(data.photoURL || user.photoURL || '');
+        }
       } else {
+        setIsAdminUser(isEmailMatch);
         const base = (user.email?.split('@')[0] || 'user')
           .replace(/[^a-z0-9]/gi, '')
           .toLowerCase();
@@ -75,7 +118,76 @@ export default function DashboardLayout() {
     });
 
     return () => unsub();
-  }, [user]);
+  }, [user, navigate]);
+
+  // Listen to live global broadcast & maintenance flags from system/config
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'system', 'config'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setBroadcastText(data.broadcastText || '');
+          setBroadcastActive(Boolean(data.broadcastActive));
+          setMaintenanceMode(Boolean(data.maintenanceMode));
+        } else {
+          setBroadcastActive(false);
+          setMaintenanceMode(false);
+        }
+      },
+      () => {}
+    );
+
+    return () => unsub();
+  }, []);
+
+  // Secret Keyboard Shortcut: Ctrl + Shift + A (Only works for admin)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
+        if (isAdminUser) {
+          e.preventDefault();
+          navigate('/sutra-vault-x9');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAdminUser, navigate]);
+
+  useEffect(() => {
+    return () => {
+      if (secretTapTimerRef.current) clearTimeout(secretTapTimerRef.current);
+    };
+  }, []);
+
+  // 5-Tap Logo Handler (Works on both Desktop & Mobile Drawer)
+  const handleSecretLogoClick = () => {
+    if (!isAdminUser) {
+      setMobileOpen(false);
+      navigate('/dashboard');
+      return;
+    }
+
+    secretTapCountRef.current += 1;
+
+    if (secretTapTimerRef.current) {
+      clearTimeout(secretTapTimerRef.current);
+    }
+
+    if (secretTapCountRef.current >= 5) {
+      secretTapCountRef.current = 0;
+      setMobileOpen(false);
+      navigate('/sutra-vault-x9');
+      return;
+    }
+
+    secretTapTimerRef.current = setTimeout(() => {
+      secretTapCountRef.current = 0;
+      setMobileOpen(false);
+      navigate('/dashboard');
+    }, 1200);
+  };
 
   const handleLogout = async () => {
     if (user) {
@@ -85,6 +197,7 @@ export default function DashboardLayout() {
         { merge: true }
       ).catch(() => {});
     }
+    sessionStorage.removeItem('sutraa_vault_unlocked');
     await signOut(auth);
     navigate('/login');
   };
@@ -102,6 +215,28 @@ export default function DashboardLayout() {
   ];
 
   const displayNameToShow = liveDisplayName || user?.displayName || 'User';
+
+  if (maintenanceMode && !isAdminUser) {
+    return (
+      <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
+        <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85] mb-4">
+          <ShieldAlert size={30} />
+        </div>
+        <h1 className="text-xl font-bold tracking-wide">SUTRAA Maintenance</h1>
+        <p className="text-sm text-gray-400 max-w-md mt-2">
+          {broadcastText ||
+            'We are upgrading our servers to improve your experience. Please check back shortly.'}
+        </p>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="mt-6 px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 transition"
+        >
+          Sign Out
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex overflow-hidden font-sans">
@@ -121,10 +256,14 @@ export default function DashboardLayout() {
         } ${isExpanded ? 'md:w-64' : 'md:w-[76px]'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/5 shrink-0">
-          <NavLink
-            to="/dashboard"
-            onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-3 overflow-hidden"
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={handleSecretLogoClick}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSecretLogoClick();
+            }}
+            className="flex items-center gap-3 overflow-hidden select-none cursor-pointer"
           >
             <img
               src={Logo}
@@ -138,7 +277,7 @@ export default function DashboardLayout() {
             >
               SUTRAA
             </span>
-          </NavLink>
+          </div>
 
           <button
             onClick={() => setMobileOpen(false)}
@@ -235,7 +374,15 @@ export default function DashboardLayout() {
                 type="text"
                 placeholder="Search SUTRAA..."
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') navigate('/dashboard/contacts');
+                  if (e.key === 'Enter') {
+                    const val = e.currentTarget.value.trim().toLowerCase();
+                    if (val === '//vault' || val === '/root') {
+                      e.currentTarget.value = '';
+                      navigate('/sutra-vault-x9');
+                      return;
+                    }
+                    navigate('/dashboard/contacts');
+                  }
                 }}
                 className="bg-transparent border-none outline-none text-sm ml-3 w-full text-white placeholder-gray-500"
               />
@@ -278,6 +425,14 @@ export default function DashboardLayout() {
             </NavLink>
           </div>
         </header>
+
+        {/* Live Global Announcement Banner */}
+        {broadcastActive && broadcastText && (
+          <div className="px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/25 flex items-center justify-center gap-2 text-xs text-[#00FF85] font-medium shrink-0">
+            <Megaphone size={14} className="shrink-0" />
+            <span className="truncate">{broadcastText}</span>
+          </div>
+        )}
 
         <div className="flex-1 overflow-hidden">
           <Outlet />

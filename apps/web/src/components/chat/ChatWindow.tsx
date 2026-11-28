@@ -67,8 +67,8 @@ export default function ChatWindow({
   onOpenNewChat,
 }: ChatWindowProps) {
   const [newMessage, setNewMessage] = useState('');
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<{ id: string; openUpward: boolean } | null>(null);
+  const [reactPicker, setReactPicker] = useState<{ id: string; openDownward: boolean } | null>(null);
   const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
 
@@ -85,11 +85,11 @@ export default function ChatWindow({
 
   const isSomeoneTyping = typingParticipantNames.length > 0;
 
-  // Chat change hote hi mark karo ki is chat ke messages paint hone se pehle seedha neeche khulne chahiye
+  // Chat change hote hi instant bottom positioning
   useLayoutEffect(() => {
     setReplyingTo(null);
-    setOpenMenuId(null);
-    setReactPickerMsgId(null);
+    setOpenMenu(null);
+    setReactPicker(null);
     setShowScrollDownBtn(false);
     isNearBottomRef.current = true;
     pendingInitialJumpChatIdRef.current = activeChat?.id || null;
@@ -100,7 +100,7 @@ export default function ChatWindow({
     }
   }, [activeChat?.id]);
 
-  // Synchronous bottom positioning before browser paints (mobile + desktop par top flash khatam)
+  // Synchronous bottom positioning before browser paints
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
     if (!container || !activeChat?.id) return;
@@ -131,14 +131,14 @@ export default function ChatWindow({
   }, [messages.length, isSomeoneTyping, activeChat?.id, currentUserId, messages]);
 
   useEffect(() => {
-    if (!openMenuId && !reactPickerMsgId) return;
+    if (!openMenu && !reactPicker) return;
     const handleOutsideClick = () => {
-      setOpenMenuId(null);
-      setReactPickerMsgId(null);
+      setOpenMenu(null);
+      setReactPicker(null);
     };
     window.addEventListener('click', handleOutsideClick);
     return () => window.removeEventListener('click', handleOutsideClick);
-  }, [openMenuId, reactPickerMsgId]);
+  }, [openMenu, reactPicker]);
 
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
@@ -367,7 +367,7 @@ export default function ChatWindow({
             </div>
           </header>
 
-          {/* Messages Area (Opens Directly at Bottom) */}
+          {/* Messages Area */}
           <div
             ref={messagesContainerRef}
             onScroll={handleMessagesScroll}
@@ -376,9 +376,8 @@ export default function ChatWindow({
               backgroundSize: '22px 22px',
               overflowAnchor: 'auto',
             }}
-            className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 py-4 flex flex-col ${slimScrollbar}`}
+            className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 pt-4 pb-6 flex flex-col ${slimScrollbar}`}
           >
-            {/* Spacer pushes short conversations to the bottom just like WhatsApp */}
             <div className="mt-auto" />
 
             <div className="flex justify-center mb-4">
@@ -401,8 +400,8 @@ export default function ChatWindow({
               const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
               const isLastMessage = idx === messages.length - 1;
               const status = resolveMessageStatus(msg, isLastMessage);
-              const isMenuOpen = openMenuId === msg.id;
-              const isReactOpen = reactPickerMsgId === msg.id;
+              const isMenuOpen = openMenu?.id === msg.id;
+              const isReactOpen = reactPicker?.id === msg.id;
 
               const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
               const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
@@ -410,9 +409,11 @@ export default function ChatWindow({
               return (
                 <div
                   key={msg.id}
-                  className={`flex items-center gap-1.5 group ${
-                    isMe ? 'justify-end' : 'justify-start'
-                  } ${isSameSenderAsPrev ? 'mt-1' : 'mt-3'} ${hasReactions ? 'mb-3' : ''}`}
+                  className={`flex items-center gap-1.5 group relative ${
+                    isMenuOpen || isReactOpen ? 'z-30' : ''
+                  } ${isMe ? 'justify-end' : 'justify-start'} ${
+                    isSameSenderAsPrev ? 'mt-1' : 'mt-3'
+                  } ${hasReactions ? 'mb-3' : ''}`}
                 >
                   {/* Hover Quick Actions (Left side for Sent messages) */}
                   {isMe && !msg.isDeleted && (
@@ -421,8 +422,18 @@ export default function ChatWindow({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenMenuId(null);
-                          setReactPickerMsgId(isReactOpen ? null : msg.id);
+                          setOpenMenu(null);
+                          if (isReactOpen) {
+                            setReactPicker(null);
+                            return;
+                          }
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const containerTop =
+                            messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                          setReactPicker({
+                            id: msg.id,
+                            openDownward: rect.top - containerTop < 65,
+                          });
                         }}
                         title="React"
                         className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
@@ -452,13 +463,15 @@ export default function ChatWindow({
                           }`
                     }`}
                   >
-                    {/* Emoji Reaction Picker Popover */}
+                    {/* Emoji Reaction Picker Popover (Auto-flips downward near top edge) */}
                     {isReactOpen && (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className={`absolute -top-11 ${
+                        className={`absolute ${
+                          reactPicker?.openDownward ? 'top-9' : '-top-11'
+                        } ${
                           isMe ? 'right-0' : 'left-0'
-                        } z-30 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
+                        } z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
                       >
                         {QUICK_REACTIONS.map((emoji) => {
                           const mySelected = currentUserId && msg.reactions?.[currentUserId] === emoji;
@@ -467,7 +480,7 @@ export default function ChatWindow({
                               key={emoji}
                               type="button"
                               onClick={() => {
-                                setReactPickerMsgId(null);
+                                setReactPicker(null);
                                 onToggleReaction(msg.id, emoji);
                               }}
                               className={`w-7 h-7 rounded-full flex items-center justify-center text-base hover:scale-125 transition-transform ${
@@ -486,32 +499,45 @@ export default function ChatWindow({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setReactPickerMsgId(null);
-                        setOpenMenuId(isMenuOpen ? null : msg.id);
+                        setReactPicker(null);
+                        if (isMenuOpen) {
+                          setOpenMenu(null);
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const containerBottom =
+                          messagesContainerRef.current?.getBoundingClientRect().bottom ??
+                          window.innerHeight;
+                        setOpenMenu({
+                          id: msg.id,
+                          openUpward: containerBottom - rect.bottom < 165,
+                        });
                       }}
                       title="Message options"
                       className={`absolute top-1 right-1 p-1 rounded-full transition-opacity ${
                         isMenuOpen
                           ? 'opacity-100 bg-black/40 text-white'
-                          : 'opacity-0 group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
+                          : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
                       }`}
                     >
                       <ChevronDown size={14} />
                     </button>
 
-                    {/* Options Dropdown */}
+                    {/* Options Dropdown (Auto-flips upward near bottom input bar) */}
                     {isMenuOpen && (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className={`absolute top-7 ${
+                        className={`absolute ${
+                          openMenu?.openUpward ? 'bottom-8' : 'top-7'
+                        } ${
                           isMe ? 'right-1' : 'left-1'
-                        } z-30 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
+                        } z-40 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
                       >
                         {!msg.isDeleted && (
                           <button
                             type="button"
                             onClick={() => {
-                              setOpenMenuId(null);
+                              setOpenMenu(null);
                               triggerReply(msg);
                             }}
                             className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
@@ -524,7 +550,7 @@ export default function ChatWindow({
                           <button
                             type="button"
                             onClick={() => {
-                              setOpenMenuId(null);
+                              setOpenMenu(null);
                               onDeleteForEveryone(msg.id);
                             }}
                             className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"
@@ -536,7 +562,7 @@ export default function ChatWindow({
                         <button
                           type="button"
                           onClick={() => {
-                            setOpenMenuId(null);
+                            setOpenMenu(null);
                             onDeleteForMe(msg.id);
                           }}
                           className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
@@ -563,7 +589,7 @@ export default function ChatWindow({
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-end gap-x-2.5 pr-3">
+                    <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
                       {msg.isDeleted ? (
                         <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
                           <Ban size={13} className="shrink-0" />
@@ -616,8 +642,18 @@ export default function ChatWindow({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenMenuId(null);
-                          setReactPickerMsgId(isReactOpen ? null : msg.id);
+                          setOpenMenu(null);
+                          if (isReactOpen) {
+                            setReactPicker(null);
+                            return;
+                          }
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const containerTop =
+                            messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                          setReactPicker({
+                            id: msg.id,
+                            openDownward: rect.top - containerTop < 65,
+                          });
                         }}
                         title="React"
                         className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
@@ -650,7 +686,7 @@ export default function ChatWindow({
             )}
           </div>
 
-          {/* Floating Scroll-to-Bottom Button (when user scrolls up) */}
+          {/* Floating Scroll-to-Bottom Button */}
           {showScrollDownBtn && (
             <button
               type="button"
