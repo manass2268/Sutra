@@ -1,6 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Analytics } from "@vercel/analytics/react";
 import { AuthProvider } from './contexts/AuthContext';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 
 import AdminRoute from './routes/AdminRoute';
 import SecretAdminPage from './pages/admin/SecretAdminPage';
@@ -51,6 +52,7 @@ function App() {
         </Routes>
       </Router>
       <Analytics />
+      <SpeedInsights/>
     </AuthProvider>
   );
 }
