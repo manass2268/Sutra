@@ -37,6 +37,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [myReadReceipts, setMyReadReceipts] = useState(true);
+  const [myGhostMode, setMyGhostMode] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [restrictionNotice, setRestrictionNotice] = useState<string | null>(null);
   const [showRightPanel, setShowRightPanel] = useState(() =>
@@ -46,6 +47,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const prevUnreadTotalRef = useRef<number | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const myGhostModeRef = useRef(false);
 
   const activeChat = chats.find((c) => c.id === activeChatId) || null;
 
@@ -63,20 +65,31 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     };
   }, []);
 
-  // Listen to current user's Read Receipts privacy preference
   useEffect(() => {
     if (!currentUser) return;
     const unsub = onSnapshot(doc(db, 'users', currentUser.uid), (snap) => {
-      if (snap.exists() && typeof snap.data().readReceipts === 'boolean') {
-        setMyReadReceipts(snap.data().readReceipts);
+      if (snap.exists()) {
+        const data = snap.data();
+        const ghost = data.ghostMode === true;
+        setMyGhostMode(ghost);
+        myGhostModeRef.current = ghost;
+
+        if (ghost) {
+          setMyReadReceipts(false);
+        } else if (typeof data.readReceipts === 'boolean') {
+          setMyReadReceipts(data.readReceipts);
+        } else {
+          setMyReadReceipts(true);
+        }
       } else {
+        setMyGhostMode(false);
+        myGhostModeRef.current = false;
         setMyReadReceipts(true);
       }
     });
     return () => unsub();
   }, [currentUser]);
 
-  // Total unread count across all chats (for Chrome Tab Badge)
   const totalUnreadMessages = useMemo(() => {
     if (!currentUser) return 0;
     return chats.reduce((sum, chat) => {
@@ -124,7 +137,6 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     }
   };
 
-  // Real-time Chats Listener + Chrome Desktop Notification Trigger
   useEffect(() => {
     if (!currentUser) return;
 
@@ -141,6 +153,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
         const data = docSnap.data() as Omit<ChatRoom, 'id'>;
 
         if (
+          !myGhostModeRef.current &&
           data.lastSenderId &&
           data.lastSenderId !== currentUser.uid &&
           data.lastMessageStatus === 'sent'
@@ -169,7 +182,6 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
       chatList.sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
       setChats(chatList);
 
-      // Fire Chrome alert if unread count increased after initial load
       const currentUnreadSum = chatList.reduce(
         (acc, c) => acc + (c.unreadCounts?.[currentUser.uid] || 0),
         0
@@ -203,7 +215,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     return () => unsub();
   }, [currentUser, location.state, triggerIncomingAlert]);
 
-  // Real-time Messages Listener (Respects Read Receipts Privacy Setting)
+
   useEffect(() => {
     if (!activeChatId || !currentUser) {
       setMessages([]);
@@ -228,7 +240,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
       });
 
       if (unreadDocs.length > 0 && document.visibilityState === 'visible') {
-        if (myReadReceipts) {
+        if (myReadReceipts && !myGhostMode) {
           const batch = writeBatch(db);
           unreadDocs.forEach((docSnap) => {
             batch.update(docSnap.ref, { status: 'read' });
@@ -239,7 +251,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
           });
           batch.commit().catch(() => {});
         } else {
-          // Clear local unread badge without sending blue ticks
+        
           markChatAsRead(activeChatId);
         }
       } else if (document.visibilityState === 'visible') {
@@ -248,11 +260,11 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     });
 
     return () => unsub();
-  }, [activeChatId, currentUser?.uid, myReadReceipts]);
+  }, [activeChatId, currentUser?.uid, myReadReceipts, myGhostMode]);
 
-  // Real-time Typing Status Handler
+  // Real-time Typing Status Handler (Suppressed when Ghost Mode is ON)
   const handleTypingActivity = (isTyping: boolean) => {
-    if (!activeChatId || !currentUser) return;
+    if (!activeChatId || !currentUser || myGhostMode) return;
 
     if (typingTimeoutRef.current) {
       clearTimeout(typingTimeoutRef.current);
@@ -274,7 +286,6 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const handleStartDirectChat = async (targetUser: AppUser) => {
     if (!currentUser) return;
 
-    // Automatically add user to savedContacts so they appear in My Contacts
     await setDoc(
       doc(db, 'users', currentUser.uid),
       {
@@ -450,7 +461,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
     await updateDoc(doc(db, 'chats', activeChatId), updatePayload);
   };
 
-  // Instagram / WhatsApp Style Toggle Reaction
+  // Toggle Reaction
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     if (!activeChatId || !currentUser) return;
     const targetMsg = messages.find((m) => m.id === messageId);

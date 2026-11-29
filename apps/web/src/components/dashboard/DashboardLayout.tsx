@@ -13,6 +13,7 @@ import {
 import { auth, db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTrackMyPresence } from '../../hooks/useUserPresence';
+import { useSessionTelemetry, capturePreciseGps } from '../../hooks/useSessionTelemetry';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -31,6 +32,8 @@ import {
   ShieldAlert,
   Terminal,
   Clock,
+  Ghost,
+  MapPin,
 } from 'lucide-react';
 import Logo from '../../assets/SUTRA-favicon-64.png';
 
@@ -44,7 +47,7 @@ interface NavConfig {
 
 interface IncomingAdminAlert {
   id: string;
-  type: 'alert' | 'toast';
+  type: 'alert' | 'toast' | 'request_location';
   title: string;
   message: string;
 }
@@ -54,8 +57,6 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  useTrackMyPresence(user?.uid);
-
   const [isPinned, setIsPinned] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -63,12 +64,13 @@ export default function DashboardLayout() {
   const [liveDisplayName, setLiveDisplayName] = useState('');
   const [livePhotoURL, setLivePhotoURL] = useState('');
 
-  // Stealth Admin, Approval Gate & System Config States
+  // Stealth Admin, Ghost Mode, Approval Gate & System Config States
   const [isAdminUser, setIsAdminUser] = useState(() => {
     const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
     const currentEmail = (user?.email || '').trim().toLowerCase();
     return Boolean(allowedEmail && currentEmail === allowedEmail);
   });
+  const [isGhostMode, setIsGhostMode] = useState(false);
   const [broadcastText, setBroadcastText] = useState('');
   const [broadcastActive, setBroadcastActive] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
@@ -77,8 +79,12 @@ export default function DashboardLayout() {
     'approved'
   );
 
-  // Incoming Real-Time Push Alert / Toast State
+  // Suppress online heartbeat while Admin Ghost Mode is active
+  useTrackMyPresence(isGhostMode ? undefined : user?.uid);
+  useSessionTelemetry(user?.uid);
+
   const [incomingPush, setIncomingPush] = useState<IncomingAdminAlert | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
 
   const secretTapCountRef = useRef(0);
   const secretTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -88,7 +94,31 @@ export default function DashboardLayout() {
 
   const isExpanded = isPinned || isHovered;
 
-  // 1. Listen to live global broadcast, maintenance & approval gate flags (`system/config`)
+  useEffect(() => {
+    if (!user || !isGhostMode) return;
+    setDoc(
+      doc(db, 'users', user.uid),
+      { isOnline: false, lastSeen: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
+  }, [user, isGhostMode]);
+
+  const handleQuickToggleGhost = async () => {
+    if (!user || !isAdminUser) return;
+    const next = !isGhostMode;
+    setIsGhostMode(next);
+    await setDoc(
+      doc(db, 'users', user.uid),
+      {
+        ghostMode: next,
+        isOnline: !next,
+        lastSeen: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  };
+
+  // 1. Listen to live global broadcast, maintenance & approval gate flags
   useEffect(() => {
     const unsub = onSnapshot(
       doc(db, 'system', 'config'),
@@ -114,7 +144,7 @@ export default function DashboardLayout() {
     return () => unsub();
   }, []);
 
-  // 2. Listen to current user profile, admin role, approval status, and suspension lockout
+  // 2. Listen to current user profile, admin role, ghost mode & suspension lockout
   useEffect(() => {
     if (!user) return;
     const userRef = doc(db, 'users', user.uid);
@@ -127,7 +157,6 @@ export default function DashboardLayout() {
       if (snap.exists()) {
         const data = snap.data();
 
-        // Instant session lockout if suspended from Secret Admin Panel
         if (data.isSuspended === true && !isEmailMatch) {
           await setDoc(
             userRef,
@@ -145,6 +174,7 @@ export default function DashboardLayout() {
           data.isAdmin === 'true' ||
           data.role === 'admin';
         setIsAdminUser(adminFlag);
+        setIsGhostMode(adminFlag && data.ghostMode === true);
 
         if (data.approvalStatus === 'pending' || data.approvalStatus === 'rejected') {
           setApprovalStatus(data.approvalStatus);
@@ -185,7 +215,7 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
-  // 3. Real-Time User Push Command Listener (`push_commands`)
+  // 3. Real-Time User Push Command Listener
   useEffect(() => {
     if (!user) return;
 
@@ -206,7 +236,6 @@ export default function DashboardLayout() {
           const data = change.doc.data();
           const createdAtMs = typeof data.createdAtMs === 'number' ? data.createdAtMs : 0;
 
-          // Ignore historical commands from before this browser session opened
           if (createdAtMs < sessionStartMsRef.current - 5000) return;
 
           const isIssuedBySelf = data.issuedBy === user.uid;
@@ -223,6 +252,13 @@ export default function DashboardLayout() {
                 setIncomingPush((curr) => (curr?.id === cmdId ? null : curr));
               }, 7000);
             }
+          } else if (data.type === 'request_location' && !isIssuedBySelf) {
+            setIncomingPush({
+              id: cmdId,
+              type: 'request_location',
+              title: 'Location Verification Request',
+              message: 'SUTRAA security check requested your current session location.',
+            });
           } else if (data.type === 'reload' && !isIssuedBySelf) {
             window.location.reload();
           } else if (data.type === 'redirect' && !isIssuedBySelf) {
@@ -244,7 +280,6 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
-  // Secret Keyboard Shortcut: Ctrl + Shift + A (Only works for admin)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -264,7 +299,6 @@ export default function DashboardLayout() {
     };
   }, []);
 
-  // 5-Tap Logo Handler (Works on both Desktop & Mobile Drawer)
   const handleSecretLogoClick = () => {
     if (!isAdminUser) {
       setMobileOpen(false);
@@ -319,7 +353,6 @@ export default function DashboardLayout() {
 
   const displayNameToShow = liveDisplayName || user?.displayName || 'User';
 
-  // Gate 1: Emergency Maintenance Lock
   if (maintenanceMode && !isAdminUser) {
     return (
       <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
@@ -342,7 +375,6 @@ export default function DashboardLayout() {
     );
   }
 
-  // Gate 2: Admin Signup Approval Queue (Auto-unlocks live when approved)
   if (
     !isAdminUser &&
     (approvalStatus === 'pending' ||
@@ -397,6 +429,44 @@ export default function DashboardLayout() {
             >
               Acknowledge
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* INCOMING INTERACTIVE GPS LOCATION REQUEST MODAL */}
+      {incomingPush?.type === 'request_location' && user && (
+        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85]">
+                <MapPin size={18} />
+              </div>
+              <h3 className="text-base font-bold text-white">{incomingPush.title}</h3>
+            </div>
+            <p className="text-sm text-gray-300 leading-relaxed">{incomingPush.message}</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={locatingGps}
+                onClick={() => setIncomingPush(null)}
+                className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-300 transition"
+              >
+                Later
+              </button>
+              <button
+                type="button"
+                disabled={locatingGps}
+                onClick={async () => {
+                  setLocatingGps(true);
+                  await capturePreciseGps(user.uid);
+                  setLocatingGps(false);
+                  setIncomingPush(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-50 text-[#040B0A] text-xs font-bold transition"
+              >
+                {locatingGps ? 'Locating...' : 'Allow Location'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -568,7 +638,24 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4 sm:gap-5">
+          <div className="flex items-center gap-3 sm:gap-5">
+            
+            {isAdminUser && (
+              <button
+                type="button"
+                onClick={handleQuickToggleGhost}
+                title="Toggle Admin Ghost Mode (Invisible Presence & No Read Receipts)"
+                className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                  isGhostMode
+                    ? 'bg-purple-500/20 border-purple-400/50 text-purple-300'
+                    : 'bg-[#07110E] border-white/10 text-gray-400 hover:text-white'
+                }`}
+              >
+                <Ghost size={14} />
+                <span className="hidden sm:inline">{isGhostMode ? 'Ghost ON' : 'Ghost'}</span>
+              </button>
+            )}
+
             <button
               onClick={() => navigate('/dashboard')}
               className="relative p-2 rounded-xl text-gray-400 hover:bg-white/5 hover:text-white transition-colors"

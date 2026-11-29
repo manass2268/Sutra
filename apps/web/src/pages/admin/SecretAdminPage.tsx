@@ -14,7 +14,18 @@ import {
   limit,
 } from 'firebase/firestore';
 import {
-  Shield, ShieldCheck, Lock, KeyRound, Users, MessageSquare, Ban, CheckCircle2, Search, Bell, ArrowLeft, Award,
+  Shield,
+  ShieldCheck,
+  Lock,
+  KeyRound,
+  Users,
+  MessageSquare,
+  Ban,
+  CheckCircle2,
+  Search,
+  Bell,
+  ArrowLeft,
+  Award,
   AtSign,
   Phone,
   LogOut,
@@ -37,10 +48,17 @@ import {
   X,
   Sliders,
   Activity,
+  Ghost,
+  MapPin,
+  Smartphone,
+  Monitor,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { slimScrollbar } from '../../types/chat';
+import type { DeviceTelemetry } from '../../hooks/useSessionTelemetry';
 
 interface AdminUserRecord {
   uid: string;
@@ -55,8 +73,11 @@ interface AdminUserRecord {
   isSuspended?: boolean;
   isMuted?: boolean;
   isAdmin?: boolean;
+  ghostMode?: boolean;
   role?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
+  sessionTelemetry?: DeviceTelemetry;
+  lastDeviceSummary?: string;
   createdAt?: any;
 }
 
@@ -71,7 +92,13 @@ interface AdminRoomRecord {
   updatedAt?: any;
 }
 
-type PushCommandType = 'alert' | 'toast' | 'reload' | 'force_logout' | 'redirect';
+type PushCommandType =
+  | 'alert'
+  | 'toast'
+  | 'reload'
+  | 'force_logout'
+  | 'redirect'
+  | 'request_location';
 
 interface PushCommandLog {
   id: string;
@@ -117,6 +144,9 @@ export default function SecretAdminPage() {
   const [lockError, setLockError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
 
+  // Admin Ghost Mode State
+  const [ghostMode, setGhostMode] = useState(false);
+
   // Live Data States
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [rooms, setRooms] = useState<AdminRoomRecord[]>([]);
@@ -126,8 +156,8 @@ export default function SecretAdminPage() {
 
   // Active Tab & Filters
   const [activeSection, setActiveSection] = useState<
-    'approvals' | 'users' | 'permissions' | 'rooms' | 'push' | 'tickets'
-  >('approvals');
+    'approvals' | 'users' | 'devices' | 'permissions' | 'rooms' | 'push' | 'tickets'
+  >('users');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<
     'all' | 'online' | 'verified' | 'admins' | 'muted' | 'suspended'
@@ -176,6 +206,33 @@ export default function SecretAdminPage() {
     } catch {
       // Non-blocking audit log
     }
+  };
+
+  // Toggle Admin Ghost Mode (Hides Online Presence, Typing & Read Receipts)
+  const handleToggleGhostMode = async () => {
+    if (!currentUser) return;
+    const nextGhost = !ghostMode;
+    setGhostMode(nextGhost);
+
+    await setDoc(
+      doc(db, 'users', currentUser.uid),
+      {
+        ghostMode: nextGhost,
+        isOnline: !nextGhost,
+        lastSeen: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    await logAdminAction(
+      nextGhost ? 'GHOST_MODE_ENABLED' : 'GHOST_MODE_DISABLED',
+      currentUser.email || currentUser.uid
+    );
+    showToast(
+      nextGhost
+        ? 'Ghost Mode ON — You are invisible (no online dot, typing, or blue ticks).'
+        : 'Ghost Mode OFF — Normal online presence restored.'
+    );
   };
 
   // Master Passcode Verification
@@ -241,6 +298,13 @@ export default function SecretAdminPage() {
         ...d.data(),
       }));
       setUsers(list);
+
+      if (currentUser) {
+        const me = list.find((item) => item.uid === currentUser.uid);
+        if (me) {
+          setGhostMode(Boolean(me.ghostMode));
+        }
+      }
     });
 
     const unsubRooms = onSnapshot(collection(db, 'chats'), (snap) => {
@@ -272,7 +336,7 @@ export default function SecretAdminPage() {
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as PushCommandLog))
         );
       },
-      () => { }
+      () => {}
     );
 
     const unsubTickets = onSnapshot(
@@ -285,7 +349,7 @@ export default function SecretAdminPage() {
         list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
         setTickets(list);
       },
-      () => { }
+      () => {}
     );
 
     const unsubAudit = onSnapshot(
@@ -295,7 +359,7 @@ export default function SecretAdminPage() {
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogRecord))
         );
       },
-      () => { }
+      () => {}
     );
 
     return () => {
@@ -306,7 +370,7 @@ export default function SecretAdminPage() {
       unsubTickets();
       unsubAudit();
     };
-  }, [isUnlocked]);
+  }, [isUnlocked, currentUser]);
 
   const pendingApprovals = useMemo(
     () => users.filter((u) => u.approvalStatus === 'pending'),
@@ -337,10 +401,29 @@ export default function SecretAdminPage() {
         (u.displayName || '').toLowerCase().includes(q) ||
         (u.username || '').toLowerCase().includes(q) ||
         (u.email || '').toLowerCase().includes(q) ||
-        (u.phoneNumber || '').toLowerCase().includes(q)
+        (u.phoneNumber || '').toLowerCase().includes(q) ||
+        (u.sessionTelemetry?.city || '').toLowerCase().includes(q) ||
+        (u.sessionTelemetry?.os || '').toLowerCase().includes(q)
       );
     });
   }, [users, searchQuery, filterTab]);
+
+  // Ping a specific user's active browser to request opt-in GPS coordinates
+  const handlePingDeviceGps = async (target: AdminUserRecord) => {
+    if (!currentUser) return;
+    await addDoc(collection(db, 'push_commands'), {
+      targetUid: target.uid,
+      targetLabel: target.username ? `@${target.username}` : target.displayName || target.uid,
+      type: 'request_location',
+      title: 'Location Sync',
+      message: '',
+      issuedBy: currentUser.uid,
+      createdAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+    });
+    await logAdminAction('PINGED_DEVICE_GPS', target.username || target.email || target.uid);
+    showToast(`GPS permission request sent to ${target.displayName || 'user'}'s active tab.`);
+  };
 
   // --- APPROVAL ACTIONS ---
   const handleApprovalDecision = async (
@@ -569,8 +652,8 @@ export default function SecretAdminPage() {
         targetUid === 'ALL'
           ? 'All Active Users'
           : targetUser?.username
-            ? `@${targetUser.username}`
-            : targetUser?.displayName || targetUid;
+          ? `@${targetUser.username}`
+          : targetUser?.displayName || targetUid;
 
       await addDoc(collection(db, 'push_commands'), {
         targetUid,
@@ -642,7 +725,7 @@ export default function SecretAdminPage() {
           <div>
             <h1 className="text-lg font-bold tracking-wider text-white">SUTRAA ROOT VAULT</h1>
             <p className="text-xs text-gray-400 mt-1">
-              Enter your Master Secret Key to unlock all approvals & root controls.
+              Enter your Master Secret Key to unlock ghost controls, telemetry & root access.
             </p>
           </div>
 
@@ -695,7 +778,7 @@ export default function SecretAdminPage() {
   return (
     <div className={`h-[100dvh] w-full bg-[#040B0A] text-gray-100 overflow-y-auto font-sans ${slimScrollbar}`}>
       {/* Sticky Header */}
-      <header className="sticky top-0 z-20 bg-[#07110E]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-8 py-3.5 flex items-center justify-between">
+      <header className="sticky top-0 z-20 bg-[#07110E]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -716,21 +799,38 @@ export default function SecretAdminPage() {
                   Full Access
                 </span>
               </div>
-              <p className="text-[11px] text-gray-400">
-                Approvals, Role Governance, Permissions & Live Push Engine
+              <p className="text-[11px] text-gray-400 hidden sm:block">
+                Ghost Presence, Device Telemetry, Approvals & Push Engine
               </p>
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLockVault}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-xs font-semibold text-red-400 transition"
-        >
-          <Lock size={13} />
-          <span>Lock & Exit</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {/* One-Click Ghost Mode Switch */}
+          <button
+            type="button"
+            onClick={handleToggleGhostMode}
+            title="Hide your online status, typing indicator, and blue ticks across all chats"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition ${
+              ghostMode
+                ? 'bg-purple-500/20 border-purple-400/50 text-purple-300 shadow-[0_0_18px_rgba(168,85,247,0.2)]'
+                : 'bg-[#0C1B17] hover:bg-white/10 border-white/10 text-gray-300'
+            }`}
+          >
+            <Ghost size={14} />
+            <span>Ghost: {ghostMode ? 'ON' : 'OFF'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLockVault}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-xs font-semibold text-red-400 transition"
+          >
+            <Lock size={13} />
+            <span className="hidden sm:inline">Lock & Exit</span>
+          </button>
+        </div>
       </header>
 
       {/* Toast Feedback */}
@@ -851,22 +951,28 @@ export default function SecretAdminPage() {
         {/* Navigation Tabs */}
         <div className="flex items-center gap-2 flex-wrap">
           <TabPill
-            active={activeSection === 'approvals'}
-            onClick={() => setActiveSection('approvals')}
-            icon={<UserCheck size={15} />}
-            label={`Approvals (${stats.pending})`}
-          />
-          <TabPill
             active={activeSection === 'users'}
             onClick={() => setActiveSection('users')}
             icon={<Users size={15} />}
             label={`Users & Roles (${users.length})`}
           />
           <TabPill
+            active={activeSection === 'devices'}
+            onClick={() => setActiveSection('devices')}
+            icon={<MapPin size={15} />}
+            label="Devices & Geo"
+          />
+          <TabPill
+            active={activeSection === 'approvals'}
+            onClick={() => setActiveSection('approvals')}
+            icon={<UserCheck size={15} />}
+            label={`Approvals (${stats.pending})`}
+          />
+          <TabPill
             active={activeSection === 'permissions'}
             onClick={() => setActiveSection('permissions')}
             icon={<Sliders size={15} />}
-            label="App Permissions & Broadcast"
+            label="App Permissions & Ghost"
           />
           <TabPill
             active={activeSection === 'rooms'}
@@ -888,7 +994,150 @@ export default function SecretAdminPage() {
           />
         </div>
 
-        {/* TAB 1: APPROVALS QUEUE */}
+        {/* TAB: DEVICES & GEO TELEMETRY */}
+        {activeSection === 'devices' && (
+          <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
+            <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <MapPin size={17} className="text-[#00FF85]" />
+                  <span>Connected Devices & Session Region Telemetry</span>
+                </h2>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Displays active session device specs, network region/ISP, and opt-in GPS map links.
+                </p>
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter by user, city, OS..."
+                  className="w-full bg-[#0C1B17] border border-white/10 rounded-full pl-9 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00FF85]"
+                />
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/[0.06]">
+              {filteredUsers.map((u) => {
+                const tel = u.sessionTelemetry;
+                const gps = tel?.gps;
+                const isMobile = tel?.deviceType === 'Mobile' || tel?.deviceType === 'Tablet';
+                const locationText = [tel?.city, tel?.region, tel?.country]
+                  .filter(Boolean)
+                  .join(', ');
+
+                return (
+                  <div
+                    key={u.uid}
+                    className="p-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02] transition"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#0C1B17] border border-white/10 flex items-center justify-center text-[#00FF85] shrink-0 mt-0.5">
+                        {isMobile ? <Smartphone size={18} /> : <Monitor size={18} />}
+                      </div>
+
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-white">
+                            {u.displayName || 'Sutra User'}
+                          </span>
+                          {u.username && (
+                            <span className="text-xs text-[#00FF85]">@{u.username}</span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              u.isOnline
+                                ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                                : 'bg-white/5 text-gray-400'
+                            }`}
+                          >
+                            {u.isOnline ? 'Online' : 'Offline'}
+                          </span>
+                        </div>
+
+                        {tel ? (
+                          <>
+                            <p className="text-xs text-gray-200">
+                              <span className="font-semibold text-white">{tel.deviceType}</span> •{' '}
+                              {tel.os} • {tel.browser} ({tel.screen})
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-400">
+                              <span className="inline-flex items-center gap-1 text-gray-300">
+                                <MapPin size={11} className="text-[#00FF85]" />
+                                {locationText || tel.timezone || 'Region unavailable'}
+                              </span>
+                              {tel.ip && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Globe size={11} />
+                                  IP: {tel.ip}
+                                </span>
+                              )}
+                              {tel.isp && <span>ISP: {tel.isp}</span>}
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-xs text-gray-500">
+                            No session telemetry captured yet (user has not opened app since update).
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {gps ? (
+                        <a
+                          href={`https://www.google.com/maps?q=${gps.latitude},${gps.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        >
+                          <MapPin size={13} />
+                          <span>
+                            Open Map ({gps.latitude.toFixed(3)}, {gps.longitude.toFixed(3)})
+                          </span>
+                          <ExternalLink size={12} />
+                        </a>
+                      ) : locationText ? (
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            locationText
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 transition"
+                        >
+                          <MapPin size={13} className="text-[#00FF85]" />
+                          <span>Approx Region Map</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      ) : null}
+
+                      {u.uid !== currentUser?.uid && (
+                        <button
+                          type="button"
+                          onClick={() => handlePingDeviceGps(u)}
+                          title="Send browser GPS permission request to active user session"
+                          className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/15 border border-white/10 hover:border-[#00FF85]/40 text-xs font-semibold text-[#00FF85] inline-flex items-center gap-1.5 transition"
+                        >
+                          <Compass size={13} />
+                          <span>Ping GPS</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB: APPROVALS QUEUE */}
         {activeSection === 'approvals' && (
           <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
             <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -903,10 +1152,11 @@ export default function SecretAdminPage() {
                 <button
                   type="button"
                   onClick={() => handleQuickSystemToggle('requireApproval', !requireApproval)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${requireApproval
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                    requireApproval
                       ? 'bg-[#00FF85]/15 border-[#00FF85]/40 text-[#00FF85]'
                       : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                    }`}
+                  }`}
                 >
                   Approval Gate: {requireApproval ? 'ON' : 'OFF'}
                 </button>
@@ -984,7 +1234,7 @@ export default function SecretAdminPage() {
           </div>
         )}
 
-        {/* TAB 2: USERS & SUPER ACCESS ROLES */}
+        {/* TAB: USERS & SUPER ACCESS ROLES */}
         {activeSection === 'users' && (
           <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
             <div className="p-5 border-b border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -995,10 +1245,11 @@ export default function SecretAdminPage() {
                       key={tab}
                       type="button"
                       onClick={() => setFilterTab(tab)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition ${filterTab === tab
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition ${
+                        filterTab === tab
                           ? 'bg-[#00FF85] text-[#040B0A]'
                           : 'bg-[#0C1B17] text-gray-400 hover:text-white'
-                        }`}
+                      }`}
                     >
                       {tab}
                     </button>
@@ -1060,6 +1311,11 @@ export default function SecretAdminPage() {
                               ADMIN
                             </span>
                           )}
+                          {u.ghostMode && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold">
+                              GHOST
+                            </span>
+                          )}
                           {u.isMuted && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
                               MUTED
@@ -1086,6 +1342,12 @@ export default function SecretAdminPage() {
                               {u.phoneNumber}
                             </span>
                           )}
+                          {u.sessionTelemetry?.city && (
+                            <span className="inline-flex items-center gap-1 text-gray-300">
+                              <MapPin size={10} className="text-[#00FF85]" />
+                              {u.sessionTelemetry.city}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1105,10 +1367,11 @@ export default function SecretAdminPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleVerify(u)}
-                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isVerified
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
+                          u.isVerified
                             ? 'bg-[#00FF85]/15 border-[#00FF85]/30 text-[#00FF85]'
                             : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                          }`}
+                        }`}
                       >
                         <Award size={12} />
                         <span>{u.isVerified ? 'Verified' : 'Verify'}</span>
@@ -1119,10 +1382,11 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleAdminRole(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${isAdminAccount
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
+                              isAdminAccount
                                 ? 'bg-[#00FF85]/15 border-[#00FF85]/35 text-[#00FF85]'
                                 : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                              }`}
+                            }`}
                           >
                             <ShieldCheck size={12} />
                             <span>{isAdminAccount ? 'Co-Admin' : 'Make Admin'}</span>
@@ -1131,10 +1395,11 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleMuteUser(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isMuted
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
+                              u.isMuted
                                 ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
                                 : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                              }`}
+                            }`}
                           >
                             {u.isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
                             <span>{u.isMuted ? 'Unmute' : 'Mute'}</span>
@@ -1152,10 +1417,11 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleSuspend(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isSuspended
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
+                              u.isSuspended
                                 ? 'bg-[#00FF85] border-[#00FF85] text-[#040B0A]'
                                 : 'bg-red-500/10 border-red-500/25 text-red-400'
-                              }`}
+                            }`}
                           >
                             <Ban size={12} />
                             <span>{u.isSuspended ? 'Restore' : 'Suspend'}</span>
@@ -1179,7 +1445,7 @@ export default function SecretAdminPage() {
           </div>
         )}
 
-        {/* TAB 3: GLOBAL PERMISSIONS & BROADCAST */}
+        {/* TAB: GLOBAL PERMISSIONS, GHOST MODE & BROADCAST */}
         {activeSection === 'permissions' && (
           <form
             onSubmit={handleSaveSystemConfig}
@@ -1187,7 +1453,7 @@ export default function SecretAdminPage() {
           >
             <div className="border-b border-white/10 pb-3">
               <h2 className="text-base font-bold text-white">
-                Master App Permissions & Feature Locks
+                Stealth Ghost Mode, Permissions & Feature Locks
               </h2>
               <p className="text-xs text-gray-400 mt-0.5">
                 Every toggle takes effect immediately across all connected user sessions.
@@ -1195,6 +1461,12 @@ export default function SecretAdminPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <PermissionToggleCard
+                title="Admin Stealth Ghost Mode"
+                desc="Hide your online dot, typing indicator, and blue ticks while inspecting chats."
+                checked={ghostMode}
+                onChange={() => handleToggleGhostMode()}
+              />
               <PermissionToggleCard
                 title="Require Admin Approval for New Users"
                 desc="New accounts stay locked on an approval screen until you approve them."
@@ -1220,12 +1492,6 @@ export default function SecretAdminPage() {
                 onChange={(v) => handleQuickSystemToggle('allowMessaging', v)}
               />
               <PermissionToggleCard
-                title="Live Announcement Strip"
-                desc="Pin a top announcement banner across all user dashboards."
-                checked={broadcastActive}
-                onChange={(v) => handleQuickSystemToggle('broadcastActive', v)}
-              />
-              <PermissionToggleCard
                 title="Emergency Maintenance Lock"
                 desc="Lock out all non-admin users immediately."
                 checked={maintenanceMode}
@@ -1235,9 +1501,20 @@ export default function SecretAdminPage() {
             </div>
 
             <div className="pt-2 space-y-2">
-              <label className="block text-xs font-semibold text-gray-400 uppercase">
-                Global Announcement / Maintenance Message
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-gray-400 uppercase">
+                  Global Announcement / Maintenance Message
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={broadcastActive}
+                    onChange={(e) => setBroadcastActive(e.target.checked)}
+                    className="accent-[#00FF85] w-4 h-4 rounded"
+                  />
+                  <span>Show Live Banner</span>
+                </label>
+              </div>
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
@@ -1258,7 +1535,7 @@ export default function SecretAdminPage() {
           </form>
         )}
 
-        {/* TAB 4: ROOMS & GROUPS GOVERNANCE */}
+        {/* TAB: ROOMS & GROUPS GOVERNANCE */}
         {activeSection === 'rooms' && (
           <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
@@ -1302,10 +1579,11 @@ export default function SecretAdminPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleLockRoom(room)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${room.isLocked
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                          room.isLocked
                             ? 'bg-[#00FF85]/15 border-[#00FF85]/35 text-[#00FF85]'
                             : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                          }`}
+                        }`}
                       >
                         {room.isLocked ? 'Unfreeze Room' : 'Freeze Room'}
                       </button>
@@ -1325,7 +1603,7 @@ export default function SecretAdminPage() {
           </div>
         )}
 
-        {/* TAB 5: PUSH COMMANDS & LIVE AUDIT TRAIL */}
+        {/* TAB: PUSH COMMANDS & LIVE AUDIT TRAIL */}
         {activeSection === 'push' && (
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
             <form
@@ -1370,6 +1648,7 @@ export default function SecretAdminPage() {
                     [
                       { id: 'alert', label: 'Popup Modal', icon: <Bell size={14} /> },
                       { id: 'toast', label: 'Toast Banner', icon: <Megaphone size={14} /> },
+                      { id: 'request_location', label: 'Ping GPS', icon: <MapPin size={14} /> },
                       { id: 'reload', label: 'Force Reload', icon: <RefreshCw size={14} /> },
                       { id: 'redirect', label: 'Navigate Route', icon: <Compass size={14} /> },
                       { id: 'force_logout', label: 'Force Logout', icon: <LogOut size={14} /> },
@@ -1379,10 +1658,11 @@ export default function SecretAdminPage() {
                       key={cmd.id}
                       type="button"
                       onClick={() => setCommandType(cmd.id)}
-                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 transition ${commandType === cmd.id
+                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 transition ${
+                        commandType === cmd.id
                           ? 'bg-[#00FF85]/15 border-[#00FF85] text-[#00FF85]'
                           : 'bg-[#0C1B17] border-white/10 text-gray-400 hover:text-white'
-                        }`}
+                      }`}
                     >
                       {cmd.icon}
                       <span>{cmd.label}</span>
@@ -1485,7 +1765,7 @@ export default function SecretAdminPage() {
           </div>
         )}
 
-        {/* TAB 6: SUPPORT TICKETS */}
+        {/* TAB: SUPPORT TICKETS */}
         {activeSection === 'tickets' && (
           <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
@@ -1505,10 +1785,11 @@ export default function SecretAdminPage() {
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.status === 'resolved'
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            t.status === 'resolved'
                               ? 'bg-[#00FF85]/15 text-[#00FF85]'
                               : 'bg-amber-500/15 text-amber-400'
-                            }`}
+                          }`}
                         >
                           {t.status || 'open'}
                         </span>
@@ -1589,10 +1870,11 @@ function TabPill({
     <button
       type="button"
       onClick={onClick}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${active
+      className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+        active
           ? 'bg-[#00FF85] text-[#040B0A]'
           : 'bg-[#07110E] text-gray-400 hover:text-white border border-white/10'
-        }`}
+      }`}
     >
       {icon}
       <span>{label}</span>
@@ -1627,12 +1909,14 @@ function PermissionToggleCard({
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${checked ? (danger ? 'bg-red-500' : 'bg-[#00FF85]') : 'bg-white/15'
-          }`}
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+          checked ? (danger ? 'bg-red-500' : 'bg-[#00FF85]') : 'bg-white/15'
+        }`}
       >
         <span
-          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#040B0A] shadow transition duration-200 ${checked ? 'translate-x-5' : 'translate-x-0'
-            }`}
+          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#040B0A] shadow transition duration-200 ${
+            checked ? 'translate-x-5' : 'translate-x-0'
+          }`}
         />
       </button>
     </div>
