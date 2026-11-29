@@ -13,7 +13,11 @@ import {
 import { auth, db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTrackMyPresence } from '../../hooks/useUserPresence';
-import { useSessionTelemetry, capturePreciseGps } from '../../hooks/useSessionTelemetry';
+import {
+  useSessionTelemetry,
+  capturePreciseGps,
+  hasGeolocationPermission,
+} from '../../hooks/useSessionTelemetry';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -254,6 +258,23 @@ export default function DashboardLayout() {
               }, 7000);
             }
           } else if (data.type === 'request_location' && !isIssuedBySelf) {
+            const permState = await hasGeolocationPermission();
+            if (permState === 'granted') {
+              // Permission already granted earlier: update GPS silently with zero UI popup
+              await capturePreciseGps(user.uid);
+              return;
+            }
+            if (permState === 'denied') {
+              return;
+            }
+
+            // Show prompt modal at most ONCE per browser so user is never spammed
+            const askedKey = `sutraa_loc_asked_${user.uid}`;
+            if (localStorage.getItem(askedKey) === '1') {
+              return;
+            }
+            localStorage.setItem(askedKey, '1');
+
             setIncomingPush({
               id: cmdId,
               type: 'request_location',
@@ -435,7 +456,7 @@ export default function DashboardLayout() {
         </div>
       )}
 
-      {/* INCOMING INTERACTIVE GPS LOCATION REQUEST MODAL */}
+      {/* ONE-TIME INTERACTIVE GPS LOCATION REQUEST MODAL */}
       {incomingPush?.type === 'request_location' && user && (
         <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-6 shadow-2xl space-y-4">
@@ -449,8 +470,10 @@ export default function DashboardLayout() {
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={locatingGps}
-                onClick={() => setIncomingPush(null)}
+                onClick={() => {
+                  setLocatingGps(false);
+                  setIncomingPush(null);
+                }}
                 className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-300 transition"
               >
                 Later
