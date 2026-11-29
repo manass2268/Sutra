@@ -1,15 +1,53 @@
 {
-  "name": "SUTRAA Web",
+  "id": "/dashboard",
+  "name": "SUTRAA — Real-Time Chat",
   "short_name": "SUTRAA",
+  "description": "Fast, secure real-time messaging and group rooms on SUTRAA.",
   "start_url": "/dashboard",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#040B0A",
   "theme_color": "#00FF85",
+  "categories": ["social", "communication"],
   "icons": [
     {
       "src": "/SUTRA-favicon-64.png",
       "sizes": "64x64",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/SUTRA-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/SUTRA-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Chats",
+      "short_name": "Chats",
+      "url": "/dashboard",
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
+    },
+    {
+      "name": "Contacts",
+      "short_name": "Contacts",
+      "url": "/dashboard/contacts",
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
+    },
+    {
+      "name": "Groups",
+      "short_name": "Groups",
+      "url": "/dashboard/groups",
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
     }
   ]
 }
