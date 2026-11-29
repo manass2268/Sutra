@@ -14,18 +14,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import {
-  Shield,
-  ShieldCheck,
-  Lock,
-  KeyRound,
-  Users,
-  MessageSquare,
-  Ban,
-  CheckCircle2,
-  Search,
-  Bell,
-  ArrowLeft,
-  Award,
+  Shield, ShieldCheck, Lock, KeyRound, Users, MessageSquare, Ban, CheckCircle2, Search, Bell, ArrowLeft, Award,
   AtSign,
   Phone,
   LogOut,
@@ -283,7 +272,7 @@ export default function SecretAdminPage() {
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as PushCommandLog))
         );
       },
-      () => {}
+      () => { }
     );
 
     const unsubTickets = onSnapshot(
@@ -296,7 +285,7 @@ export default function SecretAdminPage() {
         list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
         setTickets(list);
       },
-      () => {}
+      () => { }
     );
 
     const unsubAudit = onSnapshot(
@@ -306,7 +295,7 @@ export default function SecretAdminPage() {
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as AuditLogRecord))
         );
       },
-      () => {}
+      () => { }
     );
 
     return () => {
@@ -580,8 +569,8 @@ export default function SecretAdminPage() {
         targetUid === 'ALL'
           ? 'All Active Users'
           : targetUser?.username
-          ? `@${targetUser.username}`
-          : targetUser?.displayName || targetUid;
+            ? `@${targetUser.username}`
+            : targetUser?.displayName || targetUid;
 
       await addDoc(collection(db, 'push_commands'), {
         targetUid,
@@ -914,11 +903,10 @@ export default function SecretAdminPage() {
                 <button
                   type="button"
                   onClick={() => handleQuickSystemToggle('requireApproval', !requireApproval)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                    requireApproval
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${requireApproval
                       ? 'bg-[#00FF85]/15 border-[#00FF85]/40 text-[#00FF85]'
                       : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                  }`}
+                    }`}
                 >
                   Approval Gate: {requireApproval ? 'ON' : 'OFF'}
                 </button>
@@ -1007,11 +995,10 @@ export default function SecretAdminPage() {
                       key={tab}
                       type="button"
                       onClick={() => setFilterTab(tab)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition ${
-                        filterTab === tab
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition ${filterTab === tab
                           ? 'bg-[#00FF85] text-[#040B0A]'
                           : 'bg-[#0C1B17] text-gray-400 hover:text-white'
-                      }`}
+                        }`}
                     >
                       {tab}
                     </button>
@@ -1118,11 +1105,10 @@ export default function SecretAdminPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleVerify(u)}
-                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
-                          u.isVerified
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isVerified
                             ? 'bg-[#00FF85]/15 border-[#00FF85]/30 text-[#00FF85]'
                             : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                        }`}
+                          }`}
                       >
                         <Award size={12} />
                         <span>{u.isVerified ? 'Verified' : 'Verify'}</span>
@@ -1133,11 +1119,10 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleAdminRole(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
-                              isAdminAccount
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${isAdminAccount
                                 ? 'bg-[#00FF85]/15 border-[#00FF85]/35 text-[#00FF85]'
                                 : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                            }`}
+                              }`}
                           >
                             <ShieldCheck size={12} />
                             <span>{isAdminAccount ? 'Co-Admin' : 'Make Admin'}</span>
@@ -1146,11 +1131,10 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleMuteUser(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
-                              u.isMuted
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isMuted
                                 ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
                                 : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                            }`}
+                              }`}
                           >
                             {u.isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
                             <span>{u.isMuted ? 'Unmute' : 'Mute'}</span>
@@ -1168,11 +1152,10 @@ export default function SecretAdminPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleSuspend(u)}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${
-                              u.isSuspended
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition inline-flex items-center gap-1 ${u.isSuspended
                                 ? 'bg-[#00FF85] border-[#00FF85] text-[#040B0A]'
                                 : 'bg-red-500/10 border-red-500/25 text-red-400'
-                            }`}
+                              }`}
                           >
                             <Ban size={12} />
                             <span>{u.isSuspended ? 'Restore' : 'Suspend'}</span>
@@ -1319,11 +1302,10 @@ export default function SecretAdminPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleLockRoom(room)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                          room.isLocked
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${room.isLocked
                             ? 'bg-[#00FF85]/15 border-[#00FF85]/35 text-[#00FF85]'
                             : 'bg-[#0C1B17] border-white/10 text-gray-300'
-                        }`}
+                          }`}
                       >
                         {room.isLocked ? 'Unfreeze Room' : 'Freeze Room'}
                       </button>
@@ -1397,11 +1379,10 @@ export default function SecretAdminPage() {
                       key={cmd.id}
                       type="button"
                       onClick={() => setCommandType(cmd.id)}
-                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 transition ${
-                        commandType === cmd.id
+                      className={`px-3 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 transition ${commandType === cmd.id
                           ? 'bg-[#00FF85]/15 border-[#00FF85] text-[#00FF85]'
                           : 'bg-[#0C1B17] border-white/10 text-gray-400 hover:text-white'
-                      }`}
+                        }`}
                     >
                       {cmd.icon}
                       <span>{cmd.label}</span>
@@ -1524,11 +1505,10 @@ export default function SecretAdminPage() {
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            t.status === 'resolved'
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${t.status === 'resolved'
                               ? 'bg-[#00FF85]/15 text-[#00FF85]'
                               : 'bg-amber-500/15 text-amber-400'
-                          }`}
+                            }`}
                         >
                           {t.status || 'open'}
                         </span>
@@ -1609,11 +1589,10 @@ function TabPill({
     <button
       type="button"
       onClick={onClick}
-      className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
-        active
+      className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${active
           ? 'bg-[#00FF85] text-[#040B0A]'
           : 'bg-[#07110E] text-gray-400 hover:text-white border border-white/10'
-      }`}
+        }`}
     >
       {icon}
       <span>{label}</span>
@@ -1648,14 +1627,12 @@ function PermissionToggleCard({
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-          checked ? (danger ? 'bg-red-500' : 'bg-[#00FF85]') : 'bg-white/15'
-        }`}
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${checked ? (danger ? 'bg-red-500' : 'bg-[#00FF85]') : 'bg-white/15'
+          }`}
       >
         <span
-          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#040B0A] shadow transition duration-200 ${
-            checked ? 'translate-x-5' : 'translate-x-0'
-          }`}
+          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#040B0A] shadow transition duration-200 ${checked ? 'translate-x-5' : 'translate-x-0'
+            }`}
         />
       </button>
     </div>
