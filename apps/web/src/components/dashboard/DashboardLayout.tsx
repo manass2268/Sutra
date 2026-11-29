@@ -94,6 +94,7 @@ export default function DashboardLayout() {
 
   const isExpanded = isPinned || isHovered;
 
+  // Keep user doc offline while Ghost Mode is enabled
   useEffect(() => {
     if (!user || !isGhostMode) return;
     setDoc(
@@ -280,6 +281,7 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
+  // Secret Keyboard Shortcut: Ctrl + Shift + A
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -639,7 +641,7 @@ export default function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-3 sm:gap-5">
-            
+            {/* Stealth Ghost Mode Pill (Visible ONLY to Admin) */}
             {isAdminUser && (
               <button
                 type="button"

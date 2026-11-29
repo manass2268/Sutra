@@ -53,12 +53,12 @@ import {
   Smartphone,
   Monitor,
   Globe,
-  ExternalLink,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { slimScrollbar } from '../../types/chat';
 import type { DeviceTelemetry } from '../../hooks/useSessionTelemetry';
+import SnapLiveMap from '../../components/admin/SnapLiveMap';
 
 interface AdminUserRecord {
   uid: string;
@@ -154,10 +154,11 @@ export default function SecretAdminPage() {
   const [tickets, setTickets] = useState<SupportTicketRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
 
-  // Active Tab & Filters
+  // Active Tab, Map Focus & Filters
   const [activeSection, setActiveSection] = useState<
     'approvals' | 'users' | 'devices' | 'permissions' | 'rooms' | 'push' | 'tickets'
   >('users');
+  const [selectedMapUid, setSelectedMapUid] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<
     'all' | 'online' | 'verified' | 'admins' | 'muted' | 'suspended'
@@ -994,145 +995,140 @@ export default function SecretAdminPage() {
           />
         </div>
 
-        {/* TAB: DEVICES & GEO TELEMETRY */}
+        {/* TAB: SNAPCHAT-STYLE LIVE MAP + DEVICES */}
         {activeSection === 'devices' && (
-          <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
-            <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <MapPin size={17} className="text-[#00FF85]" />
-                  <span>Connected Devices & Session Region Telemetry</span>
-                </h2>
-                <p className="text-xs text-gray-400 mt-0.5">
-                  Displays active session device specs, network region/ISP, and opt-in GPS map links.
-                </p>
+          <div className="space-y-5">
+            <SnapLiveMap
+              users={filteredUsers}
+              currentUserId={currentUser?.uid}
+              selectedUid={selectedMapUid}
+              onSelectUser={setSelectedMapUid}
+              onPingGps={(target) => handlePingDeviceGps(target as AdminUserRecord)}
+            />
+
+            <div className="rounded-2xl bg-[#07110E] border border-white/10 overflow-hidden">
+              <div className="p-4 sm:px-6 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-white">All Tracked Devices</h2>
+                  <p className="text-[11px] text-gray-400">
+                    Click any user row to focus their avatar pin on the Snap Map above.
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    size={15}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter by user, city, OS..."
+                    className="w-full bg-[#0C1B17] border border-white/10 rounded-full pl-9 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00FF85]"
+                  />
+                </div>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search
-                  size={15}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500"
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter by user, city, OS..."
-                  className="w-full bg-[#0C1B17] border border-white/10 rounded-full pl-9 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00FF85]"
-                />
-              </div>
-            </div>
+              <div className="divide-y divide-white/[0.06]">
+                {filteredUsers.map((u) => {
+                  const tel = u.sessionTelemetry;
+                  const gps = tel?.gps;
+                  const hasCoords = Boolean(
+                    gps || (typeof tel?.approxLat === 'number' && typeof tel?.approxLng === 'number')
+                  );
+                  const isMobile = tel?.deviceType === 'Mobile' || tel?.deviceType === 'Tablet';
+                  const locationText = [tel?.city, tel?.region, tel?.country]
+                    .filter(Boolean)
+                    .join(', ');
 
-            <div className="divide-y divide-white/[0.06]">
-              {filteredUsers.map((u) => {
-                const tel = u.sessionTelemetry;
-                const gps = tel?.gps;
-                const isMobile = tel?.deviceType === 'Mobile' || tel?.deviceType === 'Tablet';
-                const locationText = [tel?.city, tel?.region, tel?.country]
-                  .filter(Boolean)
-                  .join(', ');
-
-                return (
-                  <div
-                    key={u.uid}
-                    className="p-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02] transition"
-                  >
-                    <div className="flex items-start gap-3.5 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[#0C1B17] border border-white/10 flex items-center justify-center text-[#00FF85] shrink-0 mt-0.5">
-                        {isMobile ? <Smartphone size={18} /> : <Monitor size={18} />}
-                      </div>
-
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-bold text-white">
-                            {u.displayName || 'Sutra User'}
-                          </span>
-                          {u.username && (
-                            <span className="text-xs text-[#00FF85]">@{u.username}</span>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              u.isOnline
-                                ? 'bg-[#00FF85]/15 text-[#00FF85]'
-                                : 'bg-white/5 text-gray-400'
-                            }`}
-                          >
-                            {u.isOnline ? 'Online' : 'Offline'}
-                          </span>
+                  return (
+                    <div
+                      key={u.uid}
+                      onClick={() => {
+                        if (hasCoords) setSelectedMapUid(u.uid);
+                      }}
+                      className={`p-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition ${
+                        hasCoords ? 'cursor-pointer hover:bg-white/[0.03]' : ''
+                      } ${selectedMapUid === u.uid ? 'bg-[#00FF85]/[0.06]' : ''}`}
+                    >
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-[#0C1B17] border border-white/10 flex items-center justify-center text-[#00FF85] shrink-0 mt-0.5">
+                          {isMobile ? <Smartphone size={18} /> : <Monitor size={18} />}
                         </div>
 
-                        {tel ? (
-                          <>
-                            <p className="text-xs text-gray-200">
-                              <span className="font-semibold text-white">{tel.deviceType}</span> •{' '}
-                              {tel.os} • {tel.browser} ({tel.screen})
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-400">
-                              <span className="inline-flex items-center gap-1 text-gray-300">
-                                <MapPin size={11} className="text-[#00FF85]" />
-                                {locationText || tel.timezone || 'Region unavailable'}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-white">
+                              {u.displayName || 'Sutra User'}
+                            </span>
+                            {u.username && (
+                              <span className="text-xs text-[#00FF85]">@{u.username}</span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                u.isOnline
+                                  ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                                  : 'bg-white/5 text-gray-400'
+                              }`}
+                            >
+                              {u.isOnline ? 'Online' : 'Offline'}
+                            </span>
+                          </div>
+
+                          {tel ? (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-300">
+                              <span>
+                                {tel.deviceType} • {tel.os} • {tel.browser}
+                              </span>
+                              <span className="text-gray-400">
+                                {locationText || tel.timezone}
                               </span>
                               {tel.ip && (
-                                <span className="inline-flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-gray-400">
                                   <Globe size={11} />
-                                  IP: {tel.ip}
+                                  {tel.ip}
                                 </span>
                               )}
-                              {tel.isp && <span>ISP: {tel.isp}</span>}
                             </div>
-                          </>
-                        ) : (
-                          <p className="text-xs text-gray-500">
-                            No session telemetry captured yet (user has not opened app since update).
-                          </p>
+                          ) : (
+                            <p className="text-xs text-gray-500">
+                              Waiting for user to open SUTRAA...
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex items-center gap-2 shrink-0"
+                      >
+                        {hasCoords && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMapUid(u.uid)}
+                            className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-white/10 border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition"
+                          >
+                            <MapPin size={13} className="text-[#00FF85]" />
+                            <span>Focus Pin</span>
+                          </button>
+                        )}
+
+                        {u.uid !== currentUser?.uid && (
+                          <button
+                            type="button"
+                            onClick={() => handlePingDeviceGps(u)}
+                            className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/15 border border-white/10 hover:border-[#00FF85]/40 text-xs font-semibold text-[#00FF85] inline-flex items-center gap-1.5 transition"
+                          >
+                            <Compass size={13} />
+                            <span>Ping GPS</span>
+                          </button>
                         )}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2 flex-wrap shrink-0">
-                      {gps ? (
-                        <a
-                          href={`https://www.google.com/maps?q=${gps.latitude},${gps.longitude}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-xs font-bold inline-flex items-center gap-1.5 transition"
-                        >
-                          <MapPin size={13} />
-                          <span>
-                            Open Map ({gps.latitude.toFixed(3)}, {gps.longitude.toFixed(3)})
-                          </span>
-                          <ExternalLink size={12} />
-                        </a>
-                      ) : locationText ? (
-                        <a
-                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                            locationText
-                          )}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 transition"
-                        >
-                          <MapPin size={13} className="text-[#00FF85]" />
-                          <span>Approx Region Map</span>
-                          <ExternalLink size={12} />
-                        </a>
-                      ) : null}
-
-                      {u.uid !== currentUser?.uid && (
-                        <button
-                          type="button"
-                          onClick={() => handlePingDeviceGps(u)}
-                          title="Send browser GPS permission request to active user session"
-                          className="px-3 py-1.5 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/15 border border-white/10 hover:border-[#00FF85]/40 text-xs font-semibold text-[#00FF85] inline-flex items-center gap-1.5 transition"
-                        >
-                          <Compass size={13} />
-                          <span>Ping GPS</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

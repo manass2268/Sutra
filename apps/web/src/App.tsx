@@ -57,7 +57,6 @@ function AppContent() {
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Route>
           </Route>
-
           {/* Stealth Admin Route */}
           <Route element={<AdminRoute />}>
             <Route path="/sutra-vault-x9" element={<SecretAdminPage />} />

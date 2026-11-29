@@ -21,6 +21,8 @@ export interface DeviceTelemetry {
   region?: string;
   country?: string;
   isp?: string;
+  approxLat?: number;
+  approxLng?: number;
   gps?: GpsCoordinates | null;
   updatedAtMs: number;
 }
@@ -62,14 +64,39 @@ function detectClientDevice() {
   return { deviceType, os, browser, screen, timezone, language };
 }
 
+export async function hasGeolocationPermission(): Promise<'granted' | 'denied' | 'prompt'> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    return 'denied';
+  }
+  try {
+    if ('permissions' in navigator && navigator.permissions?.query) {
+      const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+      return status.state;
+    }
+  } catch {
+    // Fallback if Permissions API is unavailable
+  }
+  return 'prompt';
+}
+
 export async function capturePreciseGps(uid: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
     return false;
   }
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+
+    const hardTimer = setTimeout(() => finish(false), 10000);
+
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        clearTimeout(hardTimer);
         try {
           await setDoc(
             doc(db, 'users', uid),
@@ -86,17 +113,21 @@ export async function capturePreciseGps(uid: string): Promise<boolean> {
             },
             { merge: true }
           );
-          resolve(true);
+          finish(true);
         } catch {
-          resolve(false);
+          finish(false);
         }
       },
-      () => resolve(false),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      () => {
+        clearTimeout(hardTimer);
+        finish(false);
+      },
+      { enableHighAccuracy: false, timeout: 9000, maximumAge: 60000 }
     );
   });
 }
 
+// Silent Session Telemetry: Captures device + IP region, and silently refreshes GPS ONLY if already granted
 export function useSessionTelemetry(uid?: string) {
   const syncedUidRef = useRef<string | null>(null);
 
@@ -109,7 +140,6 @@ export function useSessionTelemetry(uid?: string) {
     const syncTelemetry = async () => {
       const baseDevice = detectClientDevice();
 
-      // Save base device & timezone immediately
       await setDoc(
         doc(db, 'users', uid),
         {
@@ -123,13 +153,20 @@ export function useSessionTelemetry(uid?: string) {
         { merge: true }
       ).catch(() => {});
 
-      // Fetch approximate IP & city/region with secondary fallback
+      // If user has ALREADY granted location permission in the past, silently update GPS without any popup
+      const permState = await hasGeolocationPermission();
+      if (!cancelled && permState === 'granted') {
+        await capturePreciseGps(uid);
+      }
+
       let geoData: {
         ip?: string;
         city?: string;
         region?: string;
         country?: string;
         isp?: string;
+        approxLat?: number;
+        approxLng?: number;
       } = {};
 
       try {
@@ -143,6 +180,8 @@ export function useSessionTelemetry(uid?: string) {
               region: json.region || '',
               country: json.country || '',
               isp: json.connection?.isp || json.connection?.org || '',
+              ...(typeof json.latitude === 'number' ? { approxLat: json.latitude } : {}),
+              ...(typeof json.longitude === 'number' ? { approxLng: json.longitude } : {}),
             };
           }
         }
@@ -162,6 +201,8 @@ export function useSessionTelemetry(uid?: string) {
                 region: json2.region || '',
                 country: json2.country_name || '',
                 isp: json2.org || '',
+                ...(typeof json2.latitude === 'number' ? { approxLat: json2.latitude } : {}),
+                ...(typeof json2.longitude === 'number' ? { approxLng: json2.longitude } : {}),
               };
             }
           }
