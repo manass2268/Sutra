@@ -27,7 +27,13 @@
       "src": "/SUTRA-logo-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/SUTRA-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [
@@ -35,19 +41,19 @@
       "name": "Chats",
       "short_name": "Chats",
       "url": "/dashboard",
-      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64", "type": "image/png" }]
     },
     {
       "name": "Contacts",
       "short_name": "Contacts",
       "url": "/dashboard/contacts",
-      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64", "type": "image/png" }]
     },
     {
       "name": "Groups",
       "short_name": "Groups",
       "url": "/dashboard/groups",
-      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64" }]
+      "icons": [{ "src": "/SUTRA-favicon-64.png", "sizes": "64x64", "type": "image/png" }]
     }
   ]
 }
