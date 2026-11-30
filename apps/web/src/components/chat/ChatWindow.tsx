@@ -94,7 +94,7 @@ export default function ChatWindow({
   const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
 
-  // New Interactive Features State
+  // Interactive Features State
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showChatSearch, setShowChatSearch] = useState(false);
@@ -351,8 +351,8 @@ export default function ChatWindow({
     isNearBottomRef.current = true;
   };
 
-  // Start Voice or Video Call
-  const handleStartCall = (type: 'audio' | 'video') => {
+  // Start Voice or Video Call + Log call message in chat
+  const handleStartCall = async (type: 'audio' | 'video') => {
     if (!activeChat || !currentUserId) return;
     if (activeChat.isGroup) {
       setCallNotice('1-on-1 calls are supported in direct chats.');
@@ -372,6 +372,9 @@ export default function ChatWindow({
         photoURL: peerDetails?.photoURL || '',
       },
     });
+
+    const callLabel = type === 'video' ? '📹 Video call' : '📞 Voice call';
+    await onSendMessage(callLabel, null);
   };
 
   const triggerReply = (msg: ExtendedMessage) => {
@@ -407,13 +410,13 @@ export default function ChatWindow({
     ? {
         uid: currentUserId,
         displayName:
-          (activeChat?.participantDetails?.[currentUserId]?.displayName ||
-            auth.currentUser?.displayName ||
-            'SUTRAA User'),
+          activeChat?.participantDetails?.[currentUserId]?.displayName ||
+          auth.currentUser?.displayName ||
+          'SUTRAA User',
         photoURL:
-          (activeChat?.participantDetails?.[currentUserId]?.photoURL ||
-            auth.currentUser?.photoURL ||
-            ''),
+          activeChat?.participantDetails?.[currentUserId]?.photoURL ||
+          auth.currentUser?.photoURL ||
+          '',
       }
     : null;
 
@@ -421,12 +424,8 @@ export default function ChatWindow({
   const isOtherOnline = otherUid ? Boolean(presenceMap[otherUid]?.isOnline) : false;
 
   return (
-    <main
-      className={`flex-1 flex-col bg-[#050C0A] relative min-w-0 h-full overflow-hidden ${
-        activeChat ? 'flex' : 'hidden md:flex'
-      }`}
-    >
-      {/* Real-Time Voice & Video Call Modal + Incoming Call Listener */}
+    <>
+      {/* Global Real-Time Voice & Video Call Modal + Incoming Call Listener */}
       <CallModal
         currentUser={callerProfile}
         outgoingCall={outgoingCall}
@@ -455,604 +454,610 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* Chrome Desktop Notification Opt-In Bar */}
-      {notificationPermission === 'default' && onRequestNotificationPermission && (
-        <div className="px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/20 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 text-xs text-gray-200">
-            <BellRing size={15} className="text-[#00FF85] shrink-0" />
-            <span>Turn on Chrome desktop notifications to get instant message alerts.</span>
+      <main
+        className={`flex-1 flex-col bg-[#050C0A] relative min-w-0 h-full overflow-hidden ${
+          activeChat ? 'flex' : 'hidden md:flex'
+        }`}
+      >
+        {/* Chrome Desktop Notification Opt-In Bar */}
+        {notificationPermission === 'default' && onRequestNotificationPermission && (
+          <div className="px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/20 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 text-xs text-gray-200">
+              <BellRing size={15} className="text-[#00FF85] shrink-0" />
+              <span>Turn on Chrome desktop notifications to get instant message alerts.</span>
+            </div>
+            <button
+              type="button"
+              onClick={onRequestNotificationPermission}
+              className="px-3 py-1 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-xs font-bold shrink-0 transition"
+            >
+              Enable Alerts
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onRequestNotificationPermission}
-            className="px-3 py-1 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-xs font-bold shrink-0 transition"
-          >
-            Enable Alerts
-          </button>
-        </div>
-      )}
+        )}
 
-      {activeChat ? (
-        <>
-          {/* Header */}
-          <header className="h-[62px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
-            <div onClick={onToggleRightPanel} className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onBack();
-                }}
-                className="md:hidden p-1.5 -ml-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white transition"
-              >
-                <ArrowLeft size={20} />
-              </button>
+        {activeChat ? (
+          <>
+            {/* Header */}
+            <header className="h-[62px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
+              <div onClick={onToggleRightPanel} className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onBack();
+                  }}
+                  className="md:hidden p-1.5 -ml-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white transition"
+                >
+                  <ArrowLeft size={20} />
+                </button>
 
-              <div className="relative shrink-0">
-                {activeChat.isGroup ? (
-                  <div className="w-10 h-10 rounded-full bg-[#00FF85]/15 flex items-center justify-center text-[#00FF85]">
-                    <Users size={18} />
-                  </div>
-                ) : getChatAvatar(activeChat) ? (
-                  <img src={getChatAvatar(activeChat)!} alt="" className="w-10 h-10 rounded-full object-cover" />
-                ) : (
-                  <div className="w-10 h-10 rounded-full bg-[#0F2E22] border border-[#00FF85]/25 text-[#00FF85] flex items-center justify-center font-bold">
-                    {getChatName(activeChat).charAt(0).toUpperCase()}
-                  </div>
-                )}
-                {!activeChat.isGroup && isOtherOnline && (
-                  <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
-                )}
+                <div className="relative shrink-0">
+                  {activeChat.isGroup ? (
+                    <div className="w-10 h-10 rounded-full bg-[#00FF85]/15 flex items-center justify-center text-[#00FF85]">
+                      <Users size={18} />
+                    </div>
+                  ) : getChatAvatar(activeChat) ? (
+                    <img src={getChatAvatar(activeChat)!} alt="" className="w-10 h-10 rounded-full object-cover" />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-[#0F2E22] border border-[#00FF85]/25 text-[#00FF85] flex items-center justify-center font-bold">
+                      {getChatName(activeChat).charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  {!activeChat.isGroup && isOtherOnline && (
+                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <h2 className="text-[15px] font-semibold text-white leading-tight truncate">
+                    {getChatName(activeChat)}
+                  </h2>
+                  {renderPresenceSubtitle(activeChat)}
+                </div>
               </div>
 
-              <div className="min-w-0">
-                <h2 className="text-[15px] font-semibold text-white leading-tight truncate">
-                  {getChatName(activeChat)}
-                </h2>
-                {renderPresenceSubtitle(activeChat)}
+              {/* Header Action Icons: Video, Call, Search, Info */}
+              <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('video')}
+                  title="Video Call"
+                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                >
+                  <Video size={18} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('audio')}
+                  title="Voice Call"
+                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                >
+                  <Phone size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowChatSearch((prev) => !prev)}
+                  title="Search in Chat"
+                  className={`p-2 rounded-full transition ${
+                    showChatSearch
+                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                      : 'hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Search size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleRightPanel}
+                  title="Chat Info"
+                  className={`p-2 rounded-full transition ${
+                    showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Info size={18} />
+                </button>
               </div>
-            </div>
+            </header>
 
-            {/* Header Action Icons: Video, Call, Search, Info */}
-            <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
-              <button
-                type="button"
-                onClick={() => handleStartCall('video')}
-                title="Video Call"
-                className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
-              >
-                <Video size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStartCall('audio')}
-                title="Voice Call"
-                className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
-              >
-                <Phone size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowChatSearch((prev) => !prev)}
-                title="Search in Chat"
-                className={`p-2 rounded-full transition ${
-                  showChatSearch
-                    ? 'bg-[#00FF85]/15 text-[#00FF85]'
-                    : 'hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Search size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleRightPanel}
-                title="Chat Info"
-                className={`p-2 rounded-full transition ${
-                  showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Info size={18} />
-              </button>
-            </div>
-          </header>
+            {/* In-Chat Search Bar */}
+            <ChatSearchBar
+              isOpen={showChatSearch}
+              messages={searchableMessages}
+              onClose={() => setShowChatSearch(false)}
+              onHighlightMessage={setHighlightedMsgId}
+            />
 
-          {/* In-Chat Search Bar */}
-          <ChatSearchBar
-            isOpen={showChatSearch}
-            messages={searchableMessages}
-            onClose={() => setShowChatSearch(false)}
-            onHighlightMessage={setHighlightedMsgId}
-          />
-
-          {/* Group Call Notice Banner */}
-          {callNotice && (
-            <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between shrink-0">
-              <span>{callNotice}</span>
-              <button type="button" onClick={() => setCallNotice('')}>
-                <X size={14} />
-              </button>
-            </div>
-          )}
-
-          {/* Messages Area */}
-          <div
-            ref={messagesContainerRef}
-            onScroll={handleMessagesScroll}
-            style={{
-              backgroundImage: 'radial-gradient(rgba(0, 255, 133, 0.04) 1px, transparent 1px)',
-              backgroundSize: '22px 22px',
-              overflowAnchor: 'auto',
-            }}
-            className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 pt-4 pb-6 flex flex-col ${slimScrollbar}`}
-          >
-            <div className="mt-auto" />
-
-            <div className="flex justify-center mb-4">
-              <span className="px-3.5 py-1 rounded-full bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
-                Today
-              </span>
-            </div>
-
-            {messages.length === 0 && (
-              <div className="my-6 text-center">
-                <p className="inline-block px-4 py-2 rounded-xl bg-[#0B1915] border border-white/5 text-xs text-gray-400">
-                  Messages are private. Say hello to start the conversation!
-                </p>
+            {/* Group Call Notice Banner */}
+            {callNotice && (
+              <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between shrink-0">
+                <span>{callNotice}</span>
+                <button type="button" onClick={() => setCallNotice('')}>
+                  <X size={14} />
+                </button>
               </div>
             )}
 
-            {messages.map((rawMsg, idx) => {
-              const msg = rawMsg as ExtendedMessage;
-              const isMe = msg.senderId === currentUserId;
-              const prevMsg = idx > 0 ? messages[idx - 1] : null;
-              const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
-              const isLastMessage = idx === messages.length - 1;
-              const status = resolveMessageStatus(msg, isLastMessage);
-              const isMenuOpen = openMenu?.id === msg.id;
-              const isReactOpen = reactPicker?.id === msg.id;
-              const isHighlighted = highlightedMsgId === msg.id;
+            {/* Messages Area */}
+            <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              style={{
+                backgroundImage: 'radial-gradient(rgba(0, 255, 133, 0.04) 1px, transparent 1px)',
+                backgroundSize: '22px 22px',
+                overflowAnchor: 'auto',
+              }}
+              className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 pt-4 pb-6 flex flex-col ${slimScrollbar}`}
+            >
+              <div className="mt-auto" />
 
-              const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
-              const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
+              <div className="flex justify-center mb-4">
+                <span className="px-3.5 py-1 rounded-full bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
+                  Today
+                </span>
+              </div>
 
-              return (
-                <div
-                  id={`msg-${msg.id}`}
-                  key={msg.id}
-                  className={`flex items-center gap-1.5 group relative ${
-                    isMenuOpen || isReactOpen ? 'z-30' : ''
-                  } ${isMe ? 'justify-end' : 'justify-start'} ${
-                    isSameSenderAsPrev ? 'mt-1' : 'mt-3'
-                  } ${hasReactions ? 'mb-3' : ''}`}
-                >
-                  {/* Hover Quick Actions (Left side for Sent messages) */}
-                  {isMe && !msg.isDeleted && (
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenMenu(null);
-                          if (isReactOpen) {
-                            setReactPicker(null);
-                            return;
-                          }
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const containerTop =
-                            messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
-                          setReactPicker({
-                            id: msg.id,
-                            openDownward: rect.top - containerTop < 65,
-                          });
-                        }}
-                        title="React"
-                        className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                      >
-                        <Smile size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => triggerReply(msg)}
-                        title="Reply"
-                        className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                      >
-                        <Reply size={15} />
-                      </button>
-                    </div>
-                  )}
+              {messages.length === 0 && (
+                <div className="my-6 text-center">
+                  <p className="inline-block px-4 py-2 rounded-xl bg-[#0B1915] border border-white/5 text-xs text-gray-400">
+                    Messages are private. Say hello to start the conversation!
+                  </p>
+                </div>
+              )}
 
-                  {/* Message Bubble */}
+              {messages.map((rawMsg, idx) => {
+                const msg = rawMsg as ExtendedMessage;
+                const isMe = msg.senderId === currentUserId;
+                const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
+                const isLastMessage = idx === messages.length - 1;
+                const status = resolveMessageStatus(msg, isLastMessage);
+                const isMenuOpen = openMenu?.id === msg.id;
+                const isReactOpen = reactPicker?.id === msg.id;
+                const isHighlighted = highlightedMsgId === msg.id;
+
+                const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
+                const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
+
+                return (
                   <div
-                    className={`relative max-w-[82%] sm:max-w-[65%] px-3.5 py-2 shadow-sm transition-all ${
-                      isMe
-                        ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
-                            !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
-                          }`
-                        : `bg-[#101E1A] border border-white/[0.06] text-gray-100 rounded-2xl ${
-                            !isSameSenderAsPrev ? 'rounded-tl-sm' : ''
-                          }`
-                    } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
+                    id={`msg-${msg.id}`}
+                    key={msg.id}
+                    className={`flex items-center gap-1.5 group relative ${
+                      isMenuOpen || isReactOpen ? 'z-30' : ''
+                    } ${isMe ? 'justify-end' : 'justify-start'} ${
+                      isSameSenderAsPrev ? 'mt-1' : 'mt-3'
+                    } ${hasReactions ? 'mb-3' : ''}`}
                   >
-                    {/* Emoji Reaction Picker Popover */}
-                    {isReactOpen && (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`absolute ${
-                          reactPicker?.openDownward ? 'top-9' : '-top-11'
-                        } ${
-                          isMe ? 'right-0' : 'left-0'
-                        } z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
-                      >
-                        {QUICK_REACTIONS.map((emoji) => {
-                          const mySelected = currentUserId && msg.reactions?.[currentUserId] === emoji;
-                          return (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={() => {
-                                setReactPicker(null);
-                                onToggleReaction(msg.id, emoji);
-                              }}
-                              className={`w-7 h-7 rounded-full flex items-center justify-center text-base hover:scale-125 transition-transform ${
-                                mySelected ? 'bg-[#00FF85]/20' : ''
-                              }`}
-                            >
-                              {emoji}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Dropdown Arrow Trigger */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setReactPicker(null);
-                        if (isMenuOpen) {
-                          setOpenMenu(null);
-                          return;
-                        }
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const containerBottom =
-                          messagesContainerRef.current?.getBoundingClientRect().bottom ??
-                          window.innerHeight;
-                        setOpenMenu({
-                          id: msg.id,
-                          openUpward: containerBottom - rect.bottom < 165,
-                        });
-                      }}
-                      title="Message options"
-                      className={`absolute top-1 right-1 p-1 rounded-full transition-opacity ${
-                        isMenuOpen
-                          ? 'opacity-100 bg-black/40 text-white'
-                          : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
-                      }`}
-                    >
-                      <ChevronDown size={14} />
-                    </button>
-
-                    {/* Options Dropdown */}
-                    {isMenuOpen && (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className={`absolute ${
-                          openMenu?.openUpward ? 'bottom-8' : 'top-7'
-                        } ${
-                          isMe ? 'right-1' : 'left-1'
-                        } z-40 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
-                      >
-                        {!msg.isDeleted && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenu(null);
-                              triggerReply(msg);
-                            }}
-                            className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
-                          >
-                            <Reply size={13} className="text-[#00FF85]" />
-                            <span>Reply</span>
-                          </button>
-                        )}
-                        {isMe && !msg.isDeleted && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenu(null);
-                              onDeleteForEveryone(msg.id);
-                            }}
-                            className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"
-                          >
-                            <Trash2 size={13} />
-                            <span>Delete for everyone</span>
-                          </button>
-                        )}
+                    {/* Hover Quick Actions (Left side for Sent messages) */}
+                    {isMe && !msg.isDeleted && (
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             setOpenMenu(null);
-                            onDeleteForMe(msg.id);
+                            if (isReactOpen) {
+                              setReactPicker(null);
+                              return;
+                            }
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const containerTop =
+                              messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                            setReactPicker({
+                              id: msg.id,
+                              openDownward: rect.top - containerTop < 65,
+                            });
                           }}
-                          className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
+                          title="React"
+                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
                         >
-                          <Trash2 size={13} className="text-gray-400" />
-                          <span>Delete for me</span>
+                          <Smile size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerReply(msg)}
+                          title="Reply"
+                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                        >
+                          <Reply size={15} />
                         </button>
                       </div>
                     )}
 
-                    {/* Quoted Reply Block */}
-                    {msg.replyTo && !msg.isDeleted && (
-                      <div className="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[#00FF85] text-xs">
-                        <p className="font-semibold text-[#00FF85] text-[11px]">
-                          {msg.replyTo.senderName}
-                        </p>
-                        <p className="text-gray-300 truncate max-w-[240px]">{msg.replyTo.text}</p>
-                      </div>
-                    )}
-
-                    {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
-                      <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5 pr-4">
-                        {msg.senderName}
-                      </p>
-                    )}
-
-                    {/* Image Attachment Preview */}
-                    {!msg.isDeleted && msg.fileType === 'image' && msg.fileUrl && (
-                      <div className="mb-1.5 pt-0.5 pr-3">
-                        <img
-                          src={msg.fileUrl}
-                          alt={msg.fileName || 'Shared photo'}
-                          onClick={() => setPreviewImageUrl(msg.fileUrl!)}
-                          className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95"
-                        />
-                      </div>
-                    )}
-
-                    {/* Document Attachment Card */}
-                    {!msg.isDeleted && msg.fileType === 'document' && msg.fileUrl && (
-                      <a
-                        href={msg.fileUrl}
-                        download={msg.fileName || 'document'}
-                        className="flex items-center gap-2.5 p-2 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
-                      >
-                        <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
-                          <FileText size={16} />
+                    {/* Message Bubble */}
+                    <div
+                      className={`relative max-w-[82%] sm:max-w-[65%] px-3.5 py-2 shadow-sm transition-all ${
+                        isMe
+                          ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
+                              !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
+                            }`
+                          : `bg-[#101E1A] border border-white/[0.06] text-gray-100 rounded-2xl ${
+                              !isSameSenderAsPrev ? 'rounded-tl-sm' : ''
+                            }`
+                      } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
+                    >
+                      {/* Emoji Reaction Picker Popover */}
+                      {isReactOpen && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute ${
+                            reactPicker?.openDownward ? 'top-9' : '-top-11'
+                          } ${
+                            isMe ? 'right-0' : 'left-0'
+                          } z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
+                        >
+                          {QUICK_REACTIONS.map((emoji) => {
+                            const mySelected = currentUserId && msg.reactions?.[currentUserId] === emoji;
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => {
+                                  setReactPicker(null);
+                                  onToggleReaction(msg.id, emoji);
+                                }}
+                                className={`w-7 h-7 rounded-full flex items-center justify-center text-base hover:scale-125 transition-transform ${
+                                  mySelected ? 'bg-[#00FF85]/20' : ''
+                                }`}
+                              >
+                                {emoji}
+                              </button>
+                            );
+                          })}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-white truncate">
-                            {msg.fileName || 'Attachment'}
-                          </p>
-                          {msg.fileSize && (
-                            <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
-                          )}
-                        </div>
-                        <Download size={14} className="text-[#00FF85] shrink-0" />
-                      </a>
-                    )}
-
-                    <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
-                      {msg.isDeleted ? (
-                        <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
-                          <Ban size={13} className="shrink-0" />
-                          This message was deleted
-                        </span>
-                      ) : (
-                        msg.text && (
-                          <span className="text-[14px] leading-[1.4] break-words whitespace-pre-wrap">
-                            {msg.text}
-                          </span>
-                        )
                       )}
 
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
-                          isMe ? 'text-gray-300/75' : 'text-gray-400/80'
-                        }`}
-                      >
-                        {formatTime(msg.createdAt)}
-                        {isMe && !msg.isDeleted && renderTickIcon(status)}
-                      </span>
-                    </div>
-
-                    {/* Reaction Pill Badge */}
-                    {hasReactions && (
-                      <div
-                        onClick={() => {
-                          const myEmoji = currentUserId ? msg.reactions?.[currentUserId] : undefined;
-                          if (myEmoji) onToggleReaction(msg.id, myEmoji);
-                        }}
-                        title="Click to remove your reaction"
-                        className={`absolute -bottom-3 ${
-                          isMe ? 'right-2' : 'left-2'
-                        } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer`}
-                      >
-                        {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
-                          <span key={em}>{em}</span>
-                        ))}
-                        {reactionEntries.length > 1 && (
-                          <span className="text-[10px] text-gray-300 font-semibold">
-                            {reactionEntries.length}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Hover Quick Actions (Right side for Received messages) */}
-                  {!isMe && !msg.isDeleted && (
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                      {/* Dropdown Arrow Trigger */}
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenMenu(null);
-                          if (isReactOpen) {
-                            setReactPicker(null);
+                          setReactPicker(null);
+                          if (isMenuOpen) {
+                            setOpenMenu(null);
                             return;
                           }
                           const rect = e.currentTarget.getBoundingClientRect();
-                          const containerTop =
-                            messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
-                          setReactPicker({
+                          const containerBottom =
+                            messagesContainerRef.current?.getBoundingClientRect().bottom ??
+                            window.innerHeight;
+                          setOpenMenu({
                             id: msg.id,
-                            openDownward: rect.top - containerTop < 65,
+                            openUpward: containerBottom - rect.bottom < 165,
                           });
                         }}
-                        title="React"
-                        className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                        title="Message options"
+                        className={`absolute top-1 right-1 p-1 rounded-full transition-opacity ${
+                          isMenuOpen
+                            ? 'opacity-100 bg-black/40 text-white'
+                            : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
+                        }`}
                       >
-                        <Smile size={15} />
+                        <ChevronDown size={14} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => triggerReply(msg)}
-                        title="Reply"
-                        className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                      >
-                        <Reply size={15} />
-                      </button>
+
+                      {/* Options Dropdown */}
+                      {isMenuOpen && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute ${
+                            openMenu?.openUpward ? 'bottom-8' : 'top-7'
+                          } ${
+                            isMe ? 'right-1' : 'left-1'
+                          } z-40 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
+                        >
+                          {!msg.isDeleted && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenu(null);
+                                triggerReply(msg);
+                              }}
+                              className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
+                            >
+                              <Reply size={13} className="text-[#00FF85]" />
+                              <span>Reply</span>
+                            </button>
+                          )}
+                          {isMe && !msg.isDeleted && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenu(null);
+                                onDeleteForEveryone(msg.id);
+                              }}
+                              className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"
+                            >
+                              <Trash2 size={13} />
+                              <span>Delete for everyone</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              onDeleteForMe(msg.id);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
+                          >
+                            <Trash2 size={13} className="text-gray-400" />
+                            <span>Delete for me</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Quoted Reply Block */}
+                      {msg.replyTo && !msg.isDeleted && (
+                        <div className="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[#00FF85] text-xs">
+                          <p className="font-semibold text-[#00FF85] text-[11px]">
+                            {msg.replyTo.senderName}
+                          </p>
+                          <p className="text-gray-300 truncate max-w-[240px]">{msg.replyTo.text}</p>
+                        </div>
+                      )}
+
+                      {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
+                        <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5 pr-4">
+                          {msg.senderName}
+                        </p>
+                      )}
+
+                      {/* Image Attachment Preview */}
+                      {!msg.isDeleted && msg.fileType === 'image' && msg.fileUrl && (
+                        <div className="mb-1.5 pt-0.5 pr-3">
+                          <img
+                            src={msg.fileUrl}
+                            alt={msg.fileName || 'Shared photo'}
+                            onClick={() => setPreviewImageUrl(msg.fileUrl!)}
+                            className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95"
+                          />
+                        </div>
+                      )}
+
+                      {/* Document Attachment Card */}
+                      {!msg.isDeleted && msg.fileType === 'document' && msg.fileUrl && (
+                        <a
+                          href={msg.fileUrl}
+                          download={msg.fileName || 'document'}
+                          className="flex items-center gap-2.5 p-2 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
+                            <FileText size={16} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-white truncate">
+                              {msg.fileName || 'Attachment'}
+                            </p>
+                            {msg.fileSize && (
+                              <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
+                            )}
+                          </div>
+                          <Download size={14} className="text-[#00FF85] shrink-0" />
+                        </a>
+                      )}
+
+                      <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
+                        {msg.isDeleted ? (
+                          <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
+                            <Ban size={13} className="shrink-0" />
+                            This message was deleted
+                          </span>
+                        ) : (
+                          msg.text && (
+                            <span className="text-[14px] leading-[1.4] break-words whitespace-pre-wrap">
+                              {msg.text}
+                            </span>
+                          )
+                        )}
+
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
+                            isMe ? 'text-gray-300/75' : 'text-gray-400/80'
+                          }`}
+                        >
+                          {formatTime(msg.createdAt)}
+                          {isMe && !msg.isDeleted && renderTickIcon(status)}
+                        </span>
+                      </div>
+
+                      {/* Reaction Pill Badge */}
+                      {hasReactions && (
+                        <div
+                          onClick={() => {
+                            const myEmoji = currentUserId ? msg.reactions?.[currentUserId] : undefined;
+                            if (myEmoji) onToggleReaction(msg.id, myEmoji);
+                          }}
+                          title="Click to remove your reaction"
+                          className={`absolute -bottom-3 ${
+                            isMe ? 'right-2' : 'left-2'
+                          } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer`}
+                        >
+                          {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
+                            <span key={em}>{em}</span>
+                          ))}
+                          {reactionEntries.length > 1 && (
+                            <span className="text-[10px] text-gray-300 font-semibold">
+                              {reactionEntries.length}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  )}
+
+                    {/* Hover Quick Actions (Right side for Received messages) */}
+                    {!isMe && !msg.isDeleted && (
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenu(null);
+                            if (isReactOpen) {
+                              setReactPicker(null);
+                              return;
+                            }
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const containerTop =
+                              messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                            setReactPicker({
+                              id: msg.id,
+                              openDownward: rect.top - containerTop < 65,
+                            });
+                          }}
+                          title="React"
+                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                        >
+                          <Smile size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerReply(msg)}
+                          title="Reply"
+                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                        >
+                          <Reply size={15} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Live Animated Typing Bubble */}
+              {isSomeoneTyping && (
+                <div className="flex justify-start mt-3">
+                  <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#101E1A] border border-white/[0.06] flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.3s]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.15s]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce" />
+                  </div>
                 </div>
-              );
-            })}
+              )}
+            </div>
 
-            {/* Live Animated Typing Bubble */}
-            {isSomeoneTyping && (
-              <div className="flex justify-start mt-3">
-                <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#101E1A] border border-white/[0.06] flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.3s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.15s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce" />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Floating Scroll-to-Bottom Button */}
-          {showScrollDownBtn && (
-            <button
-              type="button"
-              onClick={scrollToLatest}
-              title="Scroll to latest message"
-              className="absolute bottom-20 right-5 z-20 p-2.5 rounded-full bg-[#0B1915] hover:bg-[#112620] border border-white/15 text-[#00FF85] shadow-xl transition"
-            >
-              <ArrowDown size={18} />
-            </button>
-          )}
-
-          {/* Reply Preview Bar */}
-          {replyingTo && (
-            <div className="px-4 py-2 bg-[#091713] border-t border-white/10 flex items-center justify-between gap-3 shrink-0">
-              <div className="pl-2.5 border-l-2 border-[#00FF85] min-w-0">
-                <p className="text-xs font-semibold text-[#00FF85]">
-                  Replying to {replyingTo.senderName}
-                </p>
-                <p className="text-xs text-gray-400 truncate">{replyingTo.text}</p>
-              </div>
+            {/* Floating Scroll-to-Bottom Button */}
+            {showScrollDownBtn && (
               <button
                 type="button"
-                onClick={() => setReplyingTo(null)}
-                className="p-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white"
+                onClick={scrollToLatest}
+                title="Scroll to latest message"
+                className="absolute bottom-20 right-5 z-20 p-2.5 rounded-full bg-[#0B1915] hover:bg-[#112620] border border-white/15 text-[#00FF85] shadow-xl transition"
               >
-                <X size={16} />
+                <ArrowDown size={18} />
               </button>
-            </div>
-          )}
+            )}
 
-          {/* Input Bar with Emoji Picker & Attachment Popover */}
-          <div className="relative shrink-0">
-            <EmojiPickerPopover
-              isOpen={showEmojiPicker}
-              onClose={() => setShowEmojiPicker(false)}
-              onSelect={(emoji) => {
-                handleInputChange(newMessage + emoji);
-                inputRef.current?.focus();
-              }}
-            />
-
-            <AttachmentMenu
-              isOpen={showAttachMenu}
-              onClose={() => setShowAttachMenu(false)}
-              onAttach={handleSendAttachment}
-            />
-
-            <form
-              onSubmit={handleSubmit}
-              className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
-            >
-              <div className="flex items-center gap-2">
+            {/* Reply Preview Bar */}
+            {replyingTo && (
+              <div className="px-4 py-2 bg-[#091713] border-t border-white/10 flex items-center justify-between gap-3 shrink-0">
+                <div className="pl-2.5 border-l-2 border-[#00FF85] min-w-0">
+                  <p className="text-xs font-semibold text-[#00FF85]">
+                    Replying to {replyingTo.senderName}
+                  </p>
+                  <p className="text-xs text-gray-400 truncate">{replyingTo.text}</p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowEmojiPicker((prev) => !prev);
-                    setShowAttachMenu(false);
-                  }}
-                  title="Insert Emoji"
-                  className={`p-2 rounded-full transition ${
-                    showEmojiPicker
-                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
-                      : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
-                  }`}
+                  onClick={() => setReplyingTo(null)}
+                  className="p-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white"
                 >
-                  <Smile size={20} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAttachMenu((prev) => !prev);
-                    setShowEmojiPicker(false);
-                  }}
-                  title="Attach Photo or Document"
-                  className={`p-2 rounded-full transition ${
-                    showAttachMenu
-                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
-                      : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
-                  }`}
-                >
-                  <Paperclip size={19} />
-                </button>
-
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={newMessage}
-                  onChange={(e) => handleInputChange(e.target.value)}
-                  placeholder="Type a message..."
-                  className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition min-w-0"
-                />
-
-                <button
-                  type="submit"
-                  disabled={!newMessage.trim()}
-                  title="Send Message"
-                  className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shadow-md shadow-[#00FF85]/15 shrink-0"
-                >
-                  <Send size={17} />
+                  <X size={16} />
                 </button>
               </div>
-            </form>
+            )}
+
+            {/* Input Bar with Emoji Picker & Attachment Popover */}
+            <div className="relative shrink-0">
+              <EmojiPickerPopover
+                isOpen={showEmojiPicker}
+                onClose={() => setShowEmojiPicker(false)}
+                onSelect={(emoji) => {
+                  handleInputChange(newMessage + emoji);
+                  inputRef.current?.focus();
+                }}
+              />
+
+              <AttachmentMenu
+                isOpen={showAttachMenu}
+                onClose={() => setShowAttachMenu(false)}
+                onAttach={handleSendAttachment}
+              />
+
+              <form
+                onSubmit={handleSubmit}
+                className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
+              >
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmojiPicker((prev) => !prev);
+                      setShowAttachMenu(false);
+                    }}
+                    title="Insert Emoji"
+                    className={`p-2 rounded-full transition ${
+                      showEmojiPicker
+                        ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                        : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                    }`}
+                  >
+                    <Smile size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu((prev) => !prev);
+                      setShowEmojiPicker(false);
+                    }}
+                    title="Attach Photo or Document"
+                    className={`p-2 rounded-full transition ${
+                      showAttachMenu
+                        ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                        : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                    }`}
+                  >
+                    <Paperclip size={19} />
+                  </button>
+
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={newMessage}
+                    onChange={(e) => handleInputChange(e.target.value)}
+                    placeholder="Type a message..."
+                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition min-w-0"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={!newMessage.trim()}
+                    title="Send Message"
+                    className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shadow-md shadow-[#00FF85]/15 shrink-0"
+                  >
+                    <Send size={17} />
+                  </button>
+                </div>
+              </form>
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
+            <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/20 flex items-center justify-center mb-4">
+              <MessageSquare size={30} className="text-[#00FF85]" />
+            </div>
+            <h2 className="text-xl font-bold text-white mb-1.5">Sutraa Web</h2>
+            <p className="text-sm text-gray-400 max-w-sm mb-6">
+              Send and receive real-time private messages using exact @usernames.
+            </p>
+            <button
+              onClick={onOpenNewChat}
+              className="px-5 py-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-sm font-bold transition"
+            >
+              + New Conversation
+            </button>
           </div>
-        </>
-      ) : (
-        <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
-          <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/20 flex items-center justify-center mb-4">
-            <MessageSquare size={30} className="text-[#00FF85]" />
-          </div>
-          <h2 className="text-xl font-bold text-white mb-1.5">Sutraa Web</h2>
-          <p className="text-sm text-gray-400 max-w-sm mb-6">
-            Send and receive real-time private messages using exact @usernames.
-          </p>
-          <button
-            onClick={onOpenNewChat}
-            className="px-5 py-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-sm font-bold transition"
-          >
-            + New Conversation
-          </button>
-        </div>
-      )}
-    </main>
+        )}
+      </main>
+    </>
   );
 }
