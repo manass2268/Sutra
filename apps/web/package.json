@@ -12,6 +12,7 @@
   "dependencies": {
     "@capacitor/android": "^8.6.3",
     "@capacitor/core": "^8.6.3",
+    "@capgo/capacitor-social-login": "^8.7.13",
     "@dataconnect/generated": "file:src/dataconnect-generated",
     "@types/leaflet": "^1.9.23",
     "@vercel/speed-insights": "^2.1.1",

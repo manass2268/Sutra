@@ -1,4 +1,12 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import {
+  collection,
+  doc,
+  addDoc,
+  updateDoc,
+  serverTimestamp,
+  increment,
+} from 'firebase/firestore';
 import {
   MessageSquare,
   Users,
@@ -19,7 +27,14 @@ import {
   Reply,
   X,
   BellRing,
+  FileText,
+  Download,
 } from 'lucide-react';
+import { auth, db } from '../../lib/firebase';
+import EmojiPickerPopover from './EmojiPickerPopover';
+import AttachmentMenu, { type ChatAttachmentPayload } from './AttachmentMenu';
+import ChatSearchBar from './ChatSearchBar';
+import CallModal, { type CallPeer } from './CallModal';
 import {
   type ChatRoom,
   type Message,
@@ -30,6 +45,13 @@ import {
 } from '../../types/chat';
 
 const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
+
+type ExtendedMessage = Message & {
+  fileUrl?: string;
+  fileName?: string;
+  fileType?: 'image' | 'document';
+  fileSize?: string;
+};
 
 interface ChatWindowProps {
   activeChat: ChatRoom | null;
@@ -72,6 +94,15 @@ export default function ChatWindow({
   const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
 
+  // New Interactive Features State
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showChatSearch, setShowChatSearch] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<{ peer: CallPeer; type: 'audio' | 'video' } | null>(null);
+  const [callNotice, setCallNotice] = useState('');
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const pendingInitialJumpChatIdRef = useRef<string | null>(null);
@@ -85,11 +116,16 @@ export default function ChatWindow({
 
   const isSomeoneTyping = typingParticipantNames.length > 0;
 
-  // Chat change hote hi instant bottom positioning
+  // Chat change hote hi instant bottom positioning & popovers reset
   useLayoutEffect(() => {
     setReplyingTo(null);
     setOpenMenu(null);
     setReactPicker(null);
+    setShowEmojiPicker(false);
+    setShowAttachMenu(false);
+    setShowChatSearch(false);
+    setHighlightedMsgId(null);
+    setCallNotice('');
     setShowScrollDownBtn(false);
     isNearBottomRef.current = true;
     pendingInitialJumpChatIdRef.current = activeChat?.id || null;
@@ -266,18 +302,120 @@ export default function ChatWindow({
     const replyPayload = replyingTo;
     setNewMessage('');
     setReplyingTo(null);
+    setShowEmojiPicker(false);
     isNearBottomRef.current = true;
     await onSendMessage(text, replyPayload);
   };
 
-  const triggerReply = (msg: Message) => {
+  // Send Photo or PDF/Document directly to Firestore
+  const handleSendAttachment = async (payload: ChatAttachmentPayload) => {
+    if (!activeChat || !currentUserId) return;
+
+    const myDetails = activeChat.participantDetails?.[currentUserId];
+    const senderName =
+      myDetails?.displayName || auth.currentUser?.displayName || 'SUTRAA User';
+    const senderPhoto =
+      myDetails?.photoURL || auth.currentUser?.photoURL || '';
+
+    await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
+      text: '',
+      fileUrl: payload.fileUrl,
+      fileName: payload.fileName,
+      fileType: payload.fileType,
+      fileSize: payload.fileSize,
+      senderId: currentUserId,
+      senderName,
+      senderPhoto,
+      status: 'sent',
+      createdAt: serverTimestamp(),
+    });
+
+    const summaryLabel =
+      payload.fileType === 'image' ? '📷 Photo' : `📎 ${payload.fileName}`;
+
+    const updatePayload: Record<string, any> = {
+      lastMessage: summaryLabel,
+      lastSenderId: currentUserId,
+      lastMessageStatus: 'sent',
+      updatedAt: serverTimestamp(),
+      [`unreadCounts.${currentUserId}`]: 0,
+    };
+
+    activeChat.participants.forEach((uid) => {
+      if (uid !== currentUserId) {
+        updatePayload[`unreadCounts.${uid}`] = increment(1);
+      }
+    });
+
+    await updateDoc(doc(db, 'chats', activeChat.id), updatePayload);
+    isNearBottomRef.current = true;
+  };
+
+  // Start Voice or Video Call
+  const handleStartCall = (type: 'audio' | 'video') => {
+    if (!activeChat || !currentUserId) return;
+    if (activeChat.isGroup) {
+      setCallNotice('1-on-1 calls are supported in direct chats.');
+      setTimeout(() => setCallNotice(''), 4000);
+      return;
+    }
+
+    const peerUid = getOtherUid(activeChat);
+    if (!peerUid) return;
+
+    const peerDetails = activeChat.participantDetails?.[peerUid];
+    setOutgoingCall({
+      type,
+      peer: {
+        uid: peerUid,
+        displayName: peerDetails?.displayName || getChatName(activeChat),
+        photoURL: peerDetails?.photoURL || '',
+      },
+    });
+  };
+
+  const triggerReply = (msg: ExtendedMessage) => {
+    const fallbackLabel =
+      msg.fileType === 'image'
+        ? '📷 Photo'
+        : msg.fileName
+        ? `📎 ${msg.fileName}`
+        : '';
     setReplyingTo({
       id: msg.id,
       senderName: msg.senderId === currentUserId ? 'You' : msg.senderName,
-      text: msg.text,
+      text: msg.text || fallbackLabel,
     });
     inputRef.current?.focus();
   };
+
+  const searchableMessages = useMemo(
+    () =>
+      messages.map((m) => {
+        const ext = m as ExtendedMessage;
+        return {
+          id: m.id,
+          text: m.text,
+          fileName: ext.fileName,
+          deleted: m.isDeleted,
+        };
+      }),
+    [messages]
+  );
+
+  const callerProfile: CallPeer | null = currentUserId
+    ? {
+        uid: currentUserId,
+        displayName:
+          (activeChat?.participantDetails?.[currentUserId]?.displayName ||
+            auth.currentUser?.displayName ||
+            'SUTRAA User'),
+        photoURL:
+          (activeChat?.participantDetails?.[currentUserId]?.photoURL ||
+            auth.currentUser?.photoURL ||
+            ''),
+      }
+    : null;
 
   const otherUid = activeChat ? getOtherUid(activeChat) : undefined;
   const isOtherOnline = otherUid ? Boolean(presenceMap[otherUid]?.isOnline) : false;
@@ -288,6 +426,35 @@ export default function ChatWindow({
         activeChat ? 'flex' : 'hidden md:flex'
       }`}
     >
+      {/* Real-Time Voice & Video Call Modal + Incoming Call Listener */}
+      <CallModal
+        currentUser={callerProfile}
+        outgoingCall={outgoingCall}
+        onCloseCall={() => setOutgoingCall(null)}
+      />
+
+      {/* Fullscreen Image Lightbox */}
+      {previewImageUrl && (
+        <div
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImageUrl(null)}
+            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={previewImageUrl}
+            alt="Preview"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[92vw] rounded-2xl object-contain border border-white/10 shadow-2xl"
+          />
+        </div>
+      )}
+
       {/* Chrome Desktop Notification Opt-In Bar */}
       {notificationPermission === 'default' && onRequestNotificationPermission && (
         <div className="px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/20 flex items-center justify-between gap-3 shrink-0">
@@ -308,8 +475,8 @@ export default function ChatWindow({
       {activeChat ? (
         <>
           {/* Header */}
-          <header className="h-[62px] px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
-            <div onClick={onToggleRightPanel} className="flex items-center gap-3 min-w-0 cursor-pointer">
+          <header className="h-[62px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
+            <div onClick={onToggleRightPanel} className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -345,17 +512,38 @@ export default function ChatWindow({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 text-gray-400">
-              <button className="hidden sm:flex p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+            {/* Header Action Icons: Video, Call, Search, Info */}
+            <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
+              <button
+                type="button"
+                onClick={() => handleStartCall('video')}
+                title="Video Call"
+                className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+              >
                 <Video size={18} />
               </button>
-              <button className="hidden sm:flex p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+              <button
+                type="button"
+                onClick={() => handleStartCall('audio')}
+                title="Voice Call"
+                className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+              >
                 <Phone size={17} />
               </button>
-              <button className="p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+              <button
+                type="button"
+                onClick={() => setShowChatSearch((prev) => !prev)}
+                title="Search in Chat"
+                className={`p-2 rounded-full transition ${
+                  showChatSearch
+                    ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                    : 'hover:bg-white/10 hover:text-white'
+                }`}
+              >
                 <Search size={17} />
               </button>
               <button
+                type="button"
                 onClick={onToggleRightPanel}
                 title="Chat Info"
                 className={`p-2 rounded-full transition ${
@@ -366,6 +554,24 @@ export default function ChatWindow({
               </button>
             </div>
           </header>
+
+          {/* In-Chat Search Bar */}
+          <ChatSearchBar
+            isOpen={showChatSearch}
+            messages={searchableMessages}
+            onClose={() => setShowChatSearch(false)}
+            onHighlightMessage={setHighlightedMsgId}
+          />
+
+          {/* Group Call Notice Banner */}
+          {callNotice && (
+            <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between shrink-0">
+              <span>{callNotice}</span>
+              <button type="button" onClick={() => setCallNotice('')}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
 
           {/* Messages Area */}
           <div
@@ -394,7 +600,8 @@ export default function ChatWindow({
               </div>
             )}
 
-            {messages.map((msg, idx) => {
+            {messages.map((rawMsg, idx) => {
+              const msg = rawMsg as ExtendedMessage;
               const isMe = msg.senderId === currentUserId;
               const prevMsg = idx > 0 ? messages[idx - 1] : null;
               const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
@@ -402,12 +609,14 @@ export default function ChatWindow({
               const status = resolveMessageStatus(msg, isLastMessage);
               const isMenuOpen = openMenu?.id === msg.id;
               const isReactOpen = reactPicker?.id === msg.id;
+              const isHighlighted = highlightedMsgId === msg.id;
 
               const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
               const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
 
               return (
                 <div
+                  id={`msg-${msg.id}`}
                   key={msg.id}
                   className={`flex items-center gap-1.5 group relative ${
                     isMenuOpen || isReactOpen ? 'z-30' : ''
@@ -453,7 +662,7 @@ export default function ChatWindow({
 
                   {/* Message Bubble */}
                   <div
-                    className={`relative max-w-[82%] sm:max-w-[65%] px-3.5 py-2 shadow-sm ${
+                    className={`relative max-w-[82%] sm:max-w-[65%] px-3.5 py-2 shadow-sm transition-all ${
                       isMe
                         ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
                             !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
@@ -461,9 +670,9 @@ export default function ChatWindow({
                         : `bg-[#101E1A] border border-white/[0.06] text-gray-100 rounded-2xl ${
                             !isSameSenderAsPrev ? 'rounded-tl-sm' : ''
                           }`
-                    }`}
+                    } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
                   >
-                    {/* Emoji Reaction Picker Popover (Auto-flips downward near top edge) */}
+                    {/* Emoji Reaction Picker Popover */}
                     {isReactOpen && (
                       <div
                         onClick={(e) => e.stopPropagation()}
@@ -523,7 +732,7 @@ export default function ChatWindow({
                       <ChevronDown size={14} />
                     </button>
 
-                    {/* Options Dropdown (Auto-flips upward near bottom input bar) */}
+                    {/* Options Dropdown */}
                     {isMenuOpen && (
                       <div
                         onClick={(e) => e.stopPropagation()}
@@ -589,6 +798,40 @@ export default function ChatWindow({
                       </p>
                     )}
 
+                    {/* Image Attachment Preview */}
+                    {!msg.isDeleted && msg.fileType === 'image' && msg.fileUrl && (
+                      <div className="mb-1.5 pt-0.5 pr-3">
+                        <img
+                          src={msg.fileUrl}
+                          alt={msg.fileName || 'Shared photo'}
+                          onClick={() => setPreviewImageUrl(msg.fileUrl!)}
+                          className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95"
+                        />
+                      </div>
+                    )}
+
+                    {/* Document Attachment Card */}
+                    {!msg.isDeleted && msg.fileType === 'document' && msg.fileUrl && (
+                      <a
+                        href={msg.fileUrl}
+                        download={msg.fileName || 'document'}
+                        className="flex items-center gap-2.5 p-2 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
+                          <FileText size={16} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-white truncate">
+                            {msg.fileName || 'Attachment'}
+                          </p>
+                          {msg.fileSize && (
+                            <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
+                          )}
+                        </div>
+                        <Download size={14} className="text-[#00FF85] shrink-0" />
+                      </a>
+                    )}
+
                     <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
                       {msg.isDeleted ? (
                         <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
@@ -596,9 +839,11 @@ export default function ChatWindow({
                           This message was deleted
                         </span>
                       ) : (
-                        <span className="text-[14px] leading-[1.4] break-words whitespace-pre-wrap">
-                          {msg.text}
-                        </span>
+                        msg.text && (
+                          <span className="text-[14px] leading-[1.4] break-words whitespace-pre-wrap">
+                            {msg.text}
+                          </span>
+                        )
                       )}
 
                       <span
@@ -717,43 +962,79 @@ export default function ChatWindow({
             </div>
           )}
 
-          {/* Input Bar */}
-          <form onSubmit={handleSubmit} className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10 shrink-0">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                title="Emoji"
-                className="p-2 rounded-full text-gray-400 hover:bg-white/5 hover:text-[#00FF85] transition"
-              >
-                <Smile size={20} />
-              </button>
-              <button
-                type="button"
-                title="Attach"
-                className="p-2 rounded-full text-gray-400 hover:bg-white/5 hover:text-[#00FF85] transition"
-              >
-                <Paperclip size={19} />
-              </button>
+          {/* Input Bar with Emoji Picker & Attachment Popover */}
+          <div className="relative shrink-0">
+            <EmojiPickerPopover
+              isOpen={showEmojiPicker}
+              onClose={() => setShowEmojiPicker(false)}
+              onSelect={(emoji) => {
+                handleInputChange(newMessage + emoji);
+                inputRef.current?.focus();
+              }}
+            />
 
-              <input
-                ref={inputRef}
-                type="text"
-                value={newMessage}
-                onChange={(e) => handleInputChange(e.target.value)}
-                placeholder="Type a message..."
-                className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition min-w-0"
-              />
+            <AttachmentMenu
+              isOpen={showAttachMenu}
+              onClose={() => setShowAttachMenu(false)}
+              onAttach={handleSendAttachment}
+            />
 
-              <button
-                type="submit"
-                disabled={!newMessage.trim()}
-                title="Send Message"
-                className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shadow-md shadow-[#00FF85]/15 shrink-0"
-              >
-                <Send size={17} />
-              </button>
-            </div>
-          </form>
+            <form
+              onSubmit={handleSubmit}
+              className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
+            >
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmojiPicker((prev) => !prev);
+                    setShowAttachMenu(false);
+                  }}
+                  title="Insert Emoji"
+                  className={`p-2 rounded-full transition ${
+                    showEmojiPicker
+                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                      : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                  }`}
+                >
+                  <Smile size={20} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAttachMenu((prev) => !prev);
+                    setShowEmojiPicker(false);
+                  }}
+                  title="Attach Photo or Document"
+                  className={`p-2 rounded-full transition ${
+                    showAttachMenu
+                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                      : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                  }`}
+                >
+                  <Paperclip size={19} />
+                </button>
+
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={newMessage}
+                  onChange={(e) => handleInputChange(e.target.value)}
+                  placeholder="Type a message..."
+                  className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition min-w-0"
+                />
+
+                <button
+                  type="submit"
+                  disabled={!newMessage.trim()}
+                  title="Send Message"
+                  className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shadow-md shadow-[#00FF85]/15 shrink-0"
+                >
+                  <Send size={17} />
+                </button>
+              </div>
+            </form>
+          </div>
         </>
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center text-center px-6">

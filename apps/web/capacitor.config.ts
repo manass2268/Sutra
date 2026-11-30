@@ -9,19 +9,11 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     hostname: 'localhost',
     cleartext: true,
-    allowNavigation: [
-      '*.firebaseapp.com',
-      '*.googleapis.com',
-      '*.google.com',
-      '*.gstatic.com',
-      'ipwho.is',
-      'ipapi.co',
-    ],
   },
   android: {
     allowMixedContent: true,
     captureInput: true,
-    webContentsDebuggingEnabled: false,
+    webContentsDebuggingEnabled: true,
   },
 };
 

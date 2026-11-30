@@ -13,8 +13,13 @@ import {
   updateDoc,
   getDocs,
   increment,
+  writeBatch,
 } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
+import { auth, db } from '../../lib/firebase';
+import EmojiPickerPopover from '../../components/chat/EmojiPickerPopover';
+import AttachmentMenu, { type ChatAttachmentPayload } from '../../components/chat/AttachmentMenu';
+import ChatSearchBar from '../../components/chat/ChatSearchBar';
+import CallModal, { type CallPeer } from '../../components/chat/CallModal';
 import {
   MessageSquare,
   Users,
@@ -36,6 +41,10 @@ import {
   X,
   ArrowLeft,
   Info,
+  Download,
+  Bell,
+  BellOff,
+  Trash2,
 } from 'lucide-react';
 
 interface AppUser {
@@ -57,6 +66,7 @@ interface ChatRoom {
   unreadCounts?: Record<string, number>;
   updatedAt?: any;
   createdBy?: string;
+  isPinned?: boolean;
 }
 
 interface Message {
@@ -66,9 +76,14 @@ interface Message {
   senderName: string;
   senderPhoto?: string;
   createdAt?: any;
+  fileUrl?: string;
+  fileName?: string;
+  fileType?: 'image' | 'document';
+  fileSize?: string;
+  pinned?: boolean;
+  deleted?: boolean;
 }
 
-// Custom dark slim scrollbar utility
 const slimScrollbar =
   '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/10 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-white/20';
 
@@ -84,12 +99,27 @@ export default function DashboardPage() {
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
 
+  // Interactive Chat Features State
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showChatSearch, setShowChatSearch] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<{ peer: CallPeer; type: 'audio' | 'video' } | null>(null);
+  const [callNotice, setCallNotice] = useState('');
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [mutedChatIds, setMutedChatIds] = useState<Record<string, boolean>>({});
+  const [expandedInfoSection, setExpandedInfoSection] = useState<
+    'media' | 'pinned' | 'docs' | 'settings' | null
+  >(null);
+  const [isClearingChat, setIsClearingChat] = useState(false);
+
   // Resizable Chats Sidebar State
   const [chatListWidth, setChatListWidth] = useState(340);
   const isResizingRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const messageInputRef = useRef<HTMLInputElement>(null);
 
-  // New Chat / Group Modal State (Exact Match Only)
+  // New Chat / Group Modal State
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [usernameQuery, setUsernameQuery] = useState('');
   const [matchedUser, setMatchedUser] = useState<AppUser | null>(null);
@@ -186,6 +216,13 @@ export default function DashboardPage() {
 
   // 3. Real-time Messages Listener + Auto Mark Read
   useEffect(() => {
+    setShowEmojiPicker(false);
+    setShowAttachMenu(false);
+    setShowChatSearch(false);
+    setHighlightedMsgId(null);
+    setExpandedInfoSection(null);
+    setCallNotice('');
+
     if (!activeChat) {
       setMessages([]);
       return;
@@ -211,18 +248,16 @@ export default function DashboardPage() {
     return () => unsub();
   }, [activeChat?.id, currentUser?.uid]);
 
-  // Open Modal (No user list fetched)
-  const openNewChatModal = () => {
+  const openNewChatModal = (startAsGroup = false) => {
     setShowNewChatModal(true);
     setUsernameQuery('');
     setMatchedUser(null);
     setSearchError('');
     setSelectedUsers([]);
     setGroupName('');
-    setIsCreatingGroup(false);
+    setIsCreatingGroup(startAsGroup);
   };
 
-  // Exact Username / Email Match Search
   const handleSearchUser = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = usernameQuery.trim();
@@ -260,7 +295,6 @@ export default function DashboardPage() {
     }
   };
 
-  // Start 1-on-1 Chat
   const startDirectChat = async (targetUser: AppUser) => {
     if (!currentUser) return;
 
@@ -310,7 +344,6 @@ export default function DashboardPage() {
     setShowNewChatModal(false);
   };
 
-  // Create Group Chat
   const createGroupChat = async () => {
     if (!currentUser || !groupName.trim() || selectedUsers.length === 0) return;
 
@@ -356,13 +389,13 @@ export default function DashboardPage() {
     setShowNewChatModal(false);
   };
 
-  // Send Real-time Message + Increment Receiver Unread Count
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMessage.trim() || !activeChat || !currentUser) return;
 
     const textToSend = newMessage.trim();
     setNewMessage('');
+    setShowEmojiPicker(false);
 
     await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
       text: textToSend,
@@ -388,7 +421,94 @@ export default function DashboardPage() {
     await updateDoc(doc(db, 'chats', activeChat.id), updatePayload);
   };
 
-  // Helpers
+  const handleSendAttachment = async (payload: ChatAttachmentPayload) => {
+    if (!activeChat || !currentUser) return;
+
+    await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
+      text: '',
+      fileUrl: payload.fileUrl,
+      fileName: payload.fileName,
+      fileType: payload.fileType,
+      fileSize: payload.fileSize,
+      senderId: currentUser.uid,
+      senderName: currentUser.displayName || 'User',
+      senderPhoto: currentUser.photoURL || '',
+      createdAt: serverTimestamp(),
+    });
+
+    const summaryLabel =
+      payload.fileType === 'image' ? '📷 Photo' : `📎 ${payload.fileName}`;
+
+    const updatePayload: Record<string, any> = {
+      lastMessage: summaryLabel,
+      lastSenderId: currentUser.uid,
+      updatedAt: serverTimestamp(),
+      [`unreadCounts.${currentUser.uid}`]: 0,
+    };
+
+    activeChat.participants.forEach((uid) => {
+      if (uid !== currentUser.uid) {
+        updatePayload[`unreadCounts.${uid}`] = increment(1);
+      }
+    });
+
+    await updateDoc(doc(db, 'chats', activeChat.id), updatePayload);
+  };
+
+  const handleTogglePinMessage = async (msg: Message) => {
+    if (!activeChat) return;
+    try {
+      await updateDoc(doc(db, 'chats', activeChat.id, 'messages', msg.id), {
+        pinned: !msg.pinned,
+      });
+    } catch (err) {
+      console.error('Failed to pin message:', err);
+    }
+  };
+
+  const handleClearChatHistory = async () => {
+    if (!activeChat || isClearingChat) return;
+    setIsClearingChat(true);
+    try {
+      const snap = await getDocs(collection(db, 'chats', activeChat.id, 'messages'));
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+
+      await updateDoc(doc(db, 'chats', activeChat.id), {
+        lastMessage: 'Chat history cleared',
+        updatedAt: serverTimestamp(),
+      });
+      setExpandedInfoSection(null);
+    } catch (err) {
+      console.error('Failed to clear chat:', err);
+    } finally {
+      setIsClearingChat(false);
+    }
+  };
+
+  const handleStartCall = (type: 'audio' | 'video') => {
+    if (!activeChat || !currentUser) return;
+    if (activeChat.isGroup) {
+      setCallNotice('1-on-1 calls are supported directly. Open a direct chat to place a call.');
+      setTimeout(() => setCallNotice(''), 4000);
+      return;
+    }
+
+    const otherUid = activeChat.participants.find((id) => id !== currentUser.uid);
+    if (!otherUid) return;
+
+    const details = activeChat.participantDetails?.[otherUid];
+    setOutgoingCall({
+      type,
+      peer: {
+        uid: otherUid,
+        displayName: details?.displayName || getChatName(activeChat),
+        photoURL: details?.photoURL || '',
+      },
+    });
+  };
+
   const getChatName = (chat: ChatRoom) => {
     if (chat.isGroup) return chat.name || 'Unnamed Group';
     const otherUid = chat.participants.find((id) => id !== currentUser?.uid);
@@ -420,39 +540,84 @@ export default function DashboardPage() {
     const nameMatch = getChatName(chat).toLowerCase().includes(searchQuery.toLowerCase());
     if (activeFilter === 'Groups') return nameMatch && chat.isGroup;
     if (activeFilter === 'Unread') return nameMatch && getUnreadCount(chat) > 0;
+    if (activeFilter === 'Pinned') return nameMatch && Boolean(chat.isPinned);
     return nameMatch;
   });
+
+  const sharedImages = messages.filter((m) => !m.deleted && m.fileType === 'image' && m.fileUrl);
+  const sharedDocs = messages.filter((m) => !m.deleted && m.fileType === 'document' && m.fileUrl);
+  const pinnedMessages = messages.filter((m) => !m.deleted && m.pinned);
+  const isCurrentChatMuted = activeChat ? Boolean(mutedChatIds[activeChat.id]) : false;
 
   return (
     <div
       ref={containerRef}
       className="h-full w-full bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative"
     >
-      {/* 1. WHATSAPP-STYLE RESIZABLE CHATS SIDEBAR */}
+      {/* Real-Time Voice & Video Call Modal + Incoming Call Listener */}
+      <CallModal
+        currentUser={
+          currentUser
+            ? {
+                uid: currentUser.uid,
+                displayName: currentUser.displayName || 'SUTRAA User',
+                photoURL: currentUser.photoURL || '',
+              }
+            : null
+        }
+        outgoingCall={outgoingCall}
+        onCloseCall={() => setOutgoingCall(null)}
+      />
+
+      {/* Fullscreen Image Preview Modal */}
+      {previewImageUrl && (
+        <div
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImageUrl(null)}
+            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={previewImageUrl}
+            alt="Preview"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[92vw] rounded-2xl object-contain border border-white/10 shadow-2xl"
+          />
+        </div>
+      )}
+
+      {/* 1. RESIZABLE CHATS SIDEBAR */}
       <section
         style={{ width: typeof window !== 'undefined' && window.innerWidth >= 768 ? `${chatListWidth}px` : undefined }}
         className={`w-full md:w-auto bg-[#07110E] border-r border-white/10 flex-col shrink-0 relative ${
           activeChat ? 'hidden md:flex' : 'flex'
         }`}
       >
-        {/* Header */}
         <div className="px-4 pt-4 pb-2.5 flex items-center justify-between shrink-0">
           <h1 className="text-xl font-bold tracking-tight text-white">Chats</h1>
           <div className="flex items-center gap-1">
             <button
-              onClick={openNewChatModal}
+              onClick={() => openNewChatModal(false)}
               title="New Chat / Group"
               className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] text-gray-300 transition"
             >
               <Plus size={19} />
             </button>
-            <button className="p-2 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition">
+            <button
+              onClick={() => openNewChatModal(true)}
+              title="Create Group"
+              className="p-2 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+            >
               <MoreVertical size={18} />
             </button>
           </div>
         </div>
 
-        {/* Search Bar */}
         <div className="px-3 pb-2.5 shrink-0">
           <div className="relative">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
@@ -466,7 +631,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Filter Pills (No ugly horizontal scrollbar) */}
         <div className="px-3 pb-2.5 flex items-center gap-1.5 flex-wrap shrink-0 border-b border-white/5">
           {(['All', 'Unread', 'Groups', 'Pinned'] as const).map((tab) => (
             <button
@@ -488,7 +652,6 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        {/* Chat List (WhatsApp Web Edge-to-Edge Rows) */}
         <div className={`flex-1 overflow-y-auto ${slimScrollbar}`}>
           {filteredChats.length === 0 ? (
             <div className="text-center py-14 px-4">
@@ -497,7 +660,7 @@ export default function DashboardPage() {
               </p>
               {activeFilter !== 'Unread' && (
                 <button
-                  onClick={openNewChatModal}
+                  onClick={() => openNewChatModal(false)}
                   className="text-xs bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] px-4 py-2 rounded-full font-bold transition"
                 >
                   + Start a New Chat
@@ -520,12 +683,9 @@ export default function DashboardPage() {
                     if (unread > 0) markChatAsRead(chat.id);
                   }}
                   className={`flex items-center gap-3 px-3.5 py-3 cursor-pointer transition border-b border-white/[0.04] ${
-                    isSelected
-                      ? 'bg-[#0F241D]'
-                      : 'hover:bg-white/[0.04]'
+                    isSelected ? 'bg-[#0F241D]' : 'hover:bg-white/[0.04]'
                   }`}
                 >
-                  {/* Avatar */}
                   <div className="relative shrink-0">
                     {chat.isGroup ? (
                       <div className="w-12 h-12 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
@@ -541,7 +701,6 @@ export default function DashboardPage() {
                     <span className="absolute bottom-0 right-0 w-3 h-3 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
                   </div>
 
-                  {/* Name, Time & Last Message */}
                   <div className="flex-1 min-w-0">
                     <div className="flex justify-between items-baseline mb-0.5">
                       <h3 className={`text-[15px] truncate ${unread > 0 ? 'font-bold text-white' : 'font-medium text-gray-100'}`}>
@@ -573,7 +732,6 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* Drag Resize Handle */}
         <div
           onMouseDown={startResizing}
           title="Drag to resize"
@@ -581,7 +739,7 @@ export default function DashboardPage() {
         />
       </section>
 
-      {/* 2. WHATSAPP WEB STYLE CHAT WINDOW */}
+      {/* 2. CHAT WINDOW */}
       <main
         className={`flex-1 flex-col bg-[#050C0A] relative min-w-0 ${
           activeChat ? 'flex' : 'hidden md:flex'
@@ -589,11 +747,10 @@ export default function DashboardPage() {
       >
         {activeChat ? (
           <>
-            {/* Chat Header */}
-            <header className="h-[60px] px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
+            <header className="h-[60px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
               <div
                 onClick={() => setShowRightPanel(!showRightPanel)}
-                className="flex items-center gap-3 min-w-0 cursor-pointer"
+                className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer"
               >
                 <button
                   onClick={(e) => {
@@ -627,21 +784,43 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 text-gray-400">
-                <button className="hidden sm:flex p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+              <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('video')}
+                  title="Video Call"
+                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                >
                   <Video size={18} />
                 </button>
-                <button className="hidden sm:flex p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('audio')}
+                  title="Voice Call"
+                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                >
                   <Phone size={17} />
                 </button>
-                <button className="p-2 rounded-full hover:bg-white/10 hover:text-white transition">
+                <button
+                  type="button"
+                  onClick={() => setShowChatSearch((prev) => !prev)}
+                  title="Search in Chat"
+                  className={`p-2 rounded-full transition ${
+                    showChatSearch
+                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                      : 'hover:bg-white/10 hover:text-white'
+                  }`}
+                >
                   <Search size={17} />
                 </button>
                 <button
+                  type="button"
                   onClick={() => setShowRightPanel(!showRightPanel)}
                   title="Chat Info"
                   className={`p-2 rounded-full transition ${
-                    showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
+                    showRightPanel
+                      ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                      : 'hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <Info size={18} />
@@ -649,7 +828,22 @@ export default function DashboardPage() {
               </div>
             </header>
 
-            {/* Messages Area (Subtle WhatsApp Dark Pattern + Compact Grouped Bubbles) */}
+            <ChatSearchBar
+              isOpen={showChatSearch}
+              messages={messages}
+              onClose={() => setShowChatSearch(false)}
+              onHighlightMessage={setHighlightedMsgId}
+            />
+
+            {callNotice && (
+              <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between">
+                <span>{callNotice}</span>
+                <button type="button" onClick={() => setCallNotice('')}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
             <div
               style={{
                 backgroundImage:
@@ -668,73 +862,191 @@ export default function DashboardPage() {
                 const isMe = msg.senderId === currentUser?.uid;
                 const prevMsg = idx > 0 ? messages[idx - 1] : null;
                 const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
+                const isHighlighted = highlightedMsgId === msg.id;
 
                 return (
                   <div
+                    id={`msg-${msg.id}`}
                     key={msg.id}
-                    className={`flex ${isMe ? 'justify-end' : 'justify-start'} ${
+                    className={`group flex items-center gap-1.5 ${isMe ? 'justify-end' : 'justify-start'} ${
                       isSameSenderAsPrev ? 'mt-1' : 'mt-3'
                     }`}
                   >
+                    {isMe && !msg.deleted && (
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinMessage(msg)}
+                        title={msg.pinned ? 'Unpin message' : 'Pin message'}
+                        className={`opacity-0 group-hover:opacity-100 p-1 rounded-full transition ${
+                          msg.pinned
+                            ? 'opacity-100 text-[#00FF85]'
+                            : 'text-gray-500 hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        <Pin size={12} />
+                      </button>
+                    )}
+
                     <div
-                      className={`relative max-w-[82%] sm:max-w-[65%] px-3 py-1.5 shadow-sm ${
+                      className={`relative max-w-[82%] sm:max-w-[65%] px-3 py-1.5 shadow-sm transition-all ${
                         isMe
                           ? `bg-[#0B3B2A] text-gray-100 rounded-lg ${!isSameSenderAsPrev ? 'rounded-tr-none' : ''}`
                           : `bg-[#101F1B] text-gray-100 rounded-lg border border-white/[0.04] ${!isSameSenderAsPrev ? 'rounded-tl-none' : ''}`
-                      }`}
+                      } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
                     >
                       {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
                         <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5">{msg.senderName}</p>
                       )}
 
-                      {/* Inline Text + Timestamp (WhatsApp Web style) */}
-                      <div className="flex flex-wrap items-end gap-x-2.5">
-                        <span className="text-[14px] leading-[1.35] break-words whitespace-pre-wrap">
-                          {msg.text}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
-                            isMe ? 'text-[#86efac]/75' : 'text-gray-400/80'
-                          }`}
-                        >
-                          {formatTime(msg.createdAt)}
-                          {isMe && <CheckCheck size={13} className="text-[#00FF85]" />}
-                        </span>
-                      </div>
+                      {msg.deleted ? (
+                        <span className="text-xs italic text-gray-400">This message was deleted</span>
+                      ) : (
+                        <>
+                          {msg.fileType === 'image' && msg.fileUrl && (
+                            <div className="mb-1.5 pt-0.5">
+                              <img
+                                src={msg.fileUrl}
+                                alt={msg.fileName || 'Shared photo'}
+                                onClick={() => setPreviewImageUrl(msg.fileUrl!)}
+                                className="max-h-60 w-auto rounded-lg object-cover cursor-pointer border border-white/10 hover:opacity-95"
+                              />
+                            </div>
+                          )}
+
+                          {msg.fileType === 'document' && msg.fileUrl && (
+                            <a
+                              href={msg.fileUrl}
+                              download={msg.fileName || 'document'}
+                              className="flex items-center gap-2.5 p-2 mb-1 rounded-lg bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
+                            >
+                              <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
+                                <FileText size={16} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-white truncate">
+                                  {msg.fileName || 'Attachment'}
+                                </p>
+                                {msg.fileSize && (
+                                  <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
+                                )}
+                              </div>
+                              <Download size={14} className="text-[#00FF85] shrink-0" />
+                            </a>
+                          )}
+
+                          <div className="flex flex-wrap items-end gap-x-2.5">
+                            {msg.text && (
+                              <span className="text-[14px] leading-[1.35] break-words whitespace-pre-wrap">
+                                {msg.text}
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
+                                isMe ? 'text-[#86efac]/75' : 'text-gray-400/80'
+                              }`}
+                            >
+                              {msg.pinned && <Pin size={10} className="text-[#00FF85]" />}
+                              {formatTime(msg.createdAt)}
+                              {isMe && <CheckCheck size={13} className="text-[#00FF85]" />}
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
+
+                    {!isMe && !msg.deleted && (
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePinMessage(msg)}
+                        title={msg.pinned ? 'Unpin message' : 'Pin message'}
+                        className={`opacity-0 group-hover:opacity-100 p-1 rounded-full transition ${
+                          msg.pinned
+                            ? 'opacity-100 text-[#00FF85]'
+                            : 'text-gray-500 hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        <Pin size={12} />
+                      </button>
+                    )}
                   </div>
                 );
               })}
               <div ref={messagesEndRef} />
             </div>
 
-            {/* WhatsApp Web Style Input Footer */}
-            <form onSubmit={handleSendMessage} className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10 shrink-0">
-              <div className="flex items-center gap-2">
-                <button type="button" className="p-2 rounded-full text-gray-400 hover:bg-white/5 hover:text-[#00FF85] transition">
-                  <Smile size={20} />
-                </button>
-                <button type="button" className="p-2 rounded-full text-gray-400 hover:bg-white/5 hover:text-[#00FF85] transition">
-                  <Paperclip size={19} />
-                </button>
+            {/* Input Footer with Emoji Picker & Attachment Popover */}
+            <div className="relative shrink-0">
+              <EmojiPickerPopover
+                isOpen={showEmojiPicker}
+                onClose={() => setShowEmojiPicker(false)}
+                onSelect={(emoji) => {
+                  setNewMessage((prev) => prev + emoji);
+                  messageInputRef.current?.focus();
+                }}
+              />
 
-                <input
-                  type="text"
-                  value={newMessage}
-                  onChange={(e) => setNewMessage(e.target.value)}
-                  placeholder="Type a message"
-                  className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-lg border border-white/5 focus:outline-none focus:border-[#00FF85]/40 transition min-w-0"
-                />
+              <AttachmentMenu
+                isOpen={showAttachMenu}
+                onClose={() => setShowAttachMenu(false)}
+                onAttach={handleSendAttachment}
+              />
 
-                <button
-                  type="submit"
-                  disabled={!newMessage.trim()}
-                  className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shrink-0"
-                >
-                  <Send size={17} />
-                </button>
-              </div>
-            </form>
+              <form
+                onSubmit={handleSendMessage}
+                className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
+              >
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmojiPicker((prev) => !prev);
+                      setShowAttachMenu(false);
+                    }}
+                    title="Insert Emoji"
+                    className={`p-2 rounded-full transition ${
+                      showEmojiPicker
+                        ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                        : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                    }`}
+                  >
+                    <Smile size={20} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAttachMenu((prev) => !prev);
+                      setShowEmojiPicker(false);
+                    }}
+                    title="Attach Photo or Document"
+                    className={`p-2 rounded-full transition ${
+                      showAttachMenu
+                        ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                        : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
+                    }`}
+                  >
+                    <Paperclip size={19} />
+                  </button>
+
+                  <input
+                    ref={messageInputRef}
+                    type="text"
+                    value={newMessage}
+                    onChange={(e) => setNewMessage(e.target.value)}
+                    placeholder="Type a message"
+                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-lg border border-white/5 focus:outline-none focus:border-[#00FF85]/40 transition min-w-0"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={!newMessage.trim()}
+                    className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shrink-0"
+                  >
+                    <Send size={17} />
+                  </button>
+                </div>
+              </form>
+            </div>
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-6 relative overflow-hidden">
@@ -746,7 +1058,7 @@ export default function DashboardPage() {
               Send and receive real-time private messages seamlessly. Select a chat or start a new one.
             </p>
             <button
-              onClick={openNewChatModal}
+              onClick={() => openNewChatModal(false)}
               className="px-5 py-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-sm font-bold transition"
             >
               + New Conversation
@@ -762,7 +1074,7 @@ export default function DashboardPage() {
             onClick={() => setShowRightPanel(false)}
             className="fixed inset-0 bg-black/60 z-30 xl:hidden"
           />
-          <aside className={`fixed xl:static inset-y-0 right-0 z-40 w-[290px] bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto shrink-0 shadow-2xl xl:shadow-none ${slimScrollbar}`}>
+          <aside className={`fixed xl:static inset-y-0 right-0 z-40 w-[300px] bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto shrink-0 shadow-2xl xl:shadow-none ${slimScrollbar}`}>
             <div className="h-[60px] px-4 border-b border-white/10 flex items-center justify-between shrink-0">
               <span className="text-sm font-semibold text-gray-200">
                 {activeChat.isGroup ? 'Group info' : 'Contact info'}
@@ -775,7 +1087,6 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            {/* Profile Summary */}
             <div className="px-6 py-6 flex flex-col items-center text-center border-b border-white/10">
               {activeChat.isGroup ? (
                 <div className="w-20 h-20 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85] mb-3">
@@ -794,48 +1105,223 @@ export default function DashboardPage() {
               </p>
 
               <div className="grid grid-cols-4 gap-2 w-full mt-5">
-                {[
-                  { icon: UserPlus, label: 'Add' },
-                  { icon: Phone, label: 'Call' },
-                  { icon: Video, label: 'Video' },
-                  { icon: MoreVertical, label: 'More' },
-                ].map((item) => (
-                  <button
-                    key={item.label}
-                    className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
-                  >
-                    <item.icon size={16} />
-                    <span className="text-[10px] text-gray-400">{item.label}</span>
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => openNewChatModal(activeChat.isGroup)}
+                  className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
+                >
+                  <UserPlus size={16} />
+                  <span className="text-[10px] text-gray-400">New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('audio')}
+                  className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
+                >
+                  <Phone size={16} />
+                  <span className="text-[10px] text-gray-400">Call</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('video')}
+                  className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
+                >
+                  <Video size={16} />
+                  <span className="text-[10px] text-gray-400">Video</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRightPanel(false);
+                    setShowChatSearch(true);
+                  }}
+                  className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
+                >
+                  <Search size={16} />
+                  <span className="text-[10px] text-gray-400">Search</span>
+                </button>
               </div>
             </div>
 
-            {/* Info Links */}
             <div className="p-3 space-y-1 border-b border-white/10">
-              {[
-                { icon: ImageIcon, label: 'Media, files & links', count: '0' },
-                { icon: Pin, label: 'Pinned messages', count: '0' },
-                { icon: FileText, label: 'Shared documents', count: '0' },
-                { icon: Settings, label: activeChat.isGroup ? 'Group settings' : 'Chat settings', count: '' },
-              ].map((row) => (
-                <button
-                  key={row.label}
-                  className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
-                >
-                  <div className="flex items-center gap-3">
-                    <row.icon size={16} className="text-[#00FF85]/80" />
-                    <span>{row.label}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-xs text-gray-500">
-                    {row.count && <span>{row.count}</span>}
-                    <ChevronRight size={15} />
-                  </div>
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedInfoSection((prev) => (prev === 'media' ? null : 'media'))
+                }
+                className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+              >
+                <div className="flex items-center gap-3">
+                  <ImageIcon size={16} className="text-[#00FF85]/80" />
+                  <span>Media & photos</span>
+                </div>
+                <div className="flex items-center gap-1 text-xs text-gray-500">
+                  <span>{sharedImages.length}</span>
+                  <ChevronRight
+                    size={15}
+                    className={`transition-transform ${expandedInfoSection === 'media' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                  />
+                </div>
+              </button>
+              {expandedInfoSection === 'media' && (
+                <div className="px-2.5 pb-2">
+                  {sharedImages.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-2">No photos shared yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {sharedImages.map((img) => (
+                        <img
+                          key={img.id}
+                          src={img.fileUrl}
+                          alt={img.fileName || 'Media'}
+                          onClick={() => setPreviewImageUrl(img.fileUrl!)}
+                          className="aspect-square rounded-lg object-cover cursor-pointer border border-white/10 hover:border-[#00FF85]"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedInfoSection((prev) => (prev === 'pinned' ? null : 'pinned'))
+                }
+                className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+              >
+                <div className="flex items-center gap-3">
+                  <Pin size={16} className="text-[#00FF85]/80" />
+                  <span>Pinned messages</span>
+                </div>
+                <div className="flex items-center gap-1 text-xs text-gray-500">
+                  <span>{pinnedMessages.length}</span>
+                  <ChevronRight
+                    size={15}
+                    className={`transition-transform ${expandedInfoSection === 'pinned' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                  />
+                </div>
+              </button>
+              {expandedInfoSection === 'pinned' && (
+                <div className="px-2.5 pb-2 space-y-1.5">
+                  {pinnedMessages.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-1">Hover a message and click Pin.</p>
+                  ) : (
+                    pinnedMessages.map((pm) => (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => {
+                          setHighlightedMsgId(pm.id);
+                          document.getElementById(`msg-${pm.id}`)?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'center',
+                          });
+                        }}
+                        className="w-full text-left p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200 truncate"
+                      >
+                        📌 {pm.text || pm.fileName || 'Attachment'}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedInfoSection((prev) => (prev === 'docs' ? null : 'docs'))
+                }
+                className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+              >
+                <div className="flex items-center gap-3">
+                  <FileText size={16} className="text-[#00FF85]/80" />
+                  <span>Shared documents</span>
+                </div>
+                <div className="flex items-center gap-1 text-xs text-gray-500">
+                  <span>{sharedDocs.length}</span>
+                  <ChevronRight
+                    size={15}
+                    className={`transition-transform ${expandedInfoSection === 'docs' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                  />
+                </div>
+              </button>
+              {expandedInfoSection === 'docs' && (
+                <div className="px-2.5 pb-2 space-y-1.5">
+                  {sharedDocs.length === 0 ? (
+                    <p className="text-xs text-gray-500 py-1">No documents shared yet.</p>
+                  ) : (
+                    sharedDocs.map((docItem) => (
+                      <a
+                        key={docItem.id}
+                        href={docItem.fileUrl}
+                        download={docItem.fileName || 'document'}
+                        className="flex items-center justify-between p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200"
+                      >
+                        <span className="truncate pr-2">{docItem.fileName || 'Document'}</span>
+                        <Download size={13} className="text-[#00FF85] shrink-0" />
+                      </a>
+                    ))
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedInfoSection((prev) => (prev === 'settings' ? null : 'settings'))
+                }
+                className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+              >
+                <div className="flex items-center gap-3">
+                  <Settings size={16} className="text-[#00FF85]/80" />
+                  <span>{activeChat.isGroup ? 'Group settings' : 'Chat settings'}</span>
+                </div>
+                <ChevronRight
+                  size={15}
+                  className={`text-gray-500 transition-transform ${
+                    expandedInfoSection === 'settings' ? 'rotate-90 text-[#00FF85]' : ''
+                  }`}
+                />
+              </button>
+              {expandedInfoSection === 'settings' && (
+                <div className="px-2.5 pb-2 space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMutedChatIds((prev) => ({
+                        ...prev,
+                        [activeChat.id]: !prev[activeChat.id],
+                      }))
+                    }
+                    className="w-full flex items-center gap-2.5 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200"
+                  >
+                    {isCurrentChatMuted ? (
+                      <>
+                        <Bell size={14} className="text-[#00FF85]" />
+                        <span>Unmute Notifications</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellOff size={14} className="text-gray-400" />
+                        <span>Mute Notifications</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isClearingChat}
+                    onClick={handleClearChatHistory}
+                    className="w-full flex items-center gap-2.5 p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-xs text-red-400 disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                    <span>{isClearingChat ? 'Clearing...' : 'Clear Chat History'}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Members List */}
             <div className="p-4">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -871,7 +1357,7 @@ export default function DashboardPage() {
         </>
       )}
 
-      {/* NEW CHAT / GROUP MODAL (Exact Username Match Only) */}
+      {/* NEW CHAT / GROUP MODAL */}
       {showNewChatModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-[#0A1512] border border-white/10 rounded-2xl w-full max-w-md p-6 shadow-2xl">
