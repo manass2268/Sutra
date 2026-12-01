@@ -107,6 +107,7 @@ export default function ChatWindow({
   const inputRef = useRef<HTMLInputElement>(null);
   const pendingInitialJumpChatIdRef = useRef<string | null>(null);
   const isNearBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
 
   const typingParticipantNames = activeChat
     ? activeChat.participants
@@ -128,6 +129,7 @@ export default function ChatWindow({
     setCallNotice('');
     setShowScrollDownBtn(false);
     isNearBottomRef.current = true;
+    prevMsgCountRef.current = 0;
     pendingInitialJumpChatIdRef.current = activeChat?.id || null;
 
     const container = messagesContainerRef.current;
@@ -136,12 +138,15 @@ export default function ChatWindow({
     }
   }, [activeChat?.id]);
 
-  // Synchronous bottom positioning before browser paints
+  // Smooth bottom scroll ONLY when message count increases or typing starts (no double-jump on timestamp confirm)
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
     if (!container || !activeChat?.id) return;
 
     const isInitialOpen = pendingInitialJumpChatIdRef.current === activeChat.id;
+    const countIncreased = messages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+
     const lastMsg = messages[messages.length - 1];
     const isLastMsgMine = Boolean(lastMsg && lastMsg.senderId === currentUserId);
 
@@ -158,13 +163,15 @@ export default function ChatWindow({
       return;
     }
 
-    if (isNearBottomRef.current || isLastMsgMine) {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: 'smooth',
+    if ((countIncreased || isSomeoneTyping) && (isNearBottomRef.current || isLastMsgMine)) {
+      requestAnimationFrame(() => {
+        messagesContainerRef.current?.scrollTo({
+          top: messagesContainerRef.current.scrollHeight,
+          behavior: 'smooth',
+        });
       });
     }
-  }, [messages.length, isSomeoneTyping, activeChat?.id, currentUserId, messages]);
+  }, [messages.length, isSomeoneTyping, activeChat?.id, currentUserId]);
 
   useEffect(() => {
     if (!openMenu && !reactPicker) return;
@@ -253,7 +260,12 @@ export default function ChatWindow({
   };
 
   const formatTime = (timestamp: any) => {
-    if (!timestamp?.seconds) return '';
+    if (!timestamp?.seconds) {
+      return new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
     return new Date(timestamp.seconds * 1000).toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
@@ -425,6 +437,22 @@ export default function ChatWindow({
 
   return (
     <>
+      <style>{`
+        @keyframes sutraMsgSlideIn {
+          0% {
+            opacity: 0;
+            transform: translateY(8px) scale(0.985);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        .sutra-msg-enter {
+          animation: sutraMsgSlideIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+      `}</style>
+
       {/* Global Real-Time Voice & Video Call Modal + Incoming Call Listener */}
       <CallModal
         currentUser={callerProfile}
@@ -436,12 +464,12 @@ export default function ChatWindow({
       {previewImageUrl && (
         <div
           onClick={() => setPreviewImageUrl(null)}
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 transition-opacity"
         >
           <button
             type="button"
             onClick={() => setPreviewImageUrl(null)}
-            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 transition"
           >
             <X size={20} />
           </button>
@@ -479,8 +507,8 @@ export default function ChatWindow({
         {activeChat ? (
           <>
             {/* Header */}
-            <header className="h-[62px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
-              <div onClick={onToggleRightPanel} className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer">
+            <header className="h-[64px] px-4 sm:px-6 border-b border-white/10 bg-[#07110E]/95 backdrop-blur-md flex items-center justify-between shrink-0 z-10">
+              <div onClick={onToggleRightPanel} className="flex items-center gap-3 min-w-0 cursor-pointer">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -516,13 +544,13 @@ export default function ChatWindow({
                 </div>
               </div>
 
-              {/* Header Action Icons: Video, Call, Search, Info */}
-              <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
+              {/* Header Action Icons */}
+              <div className="flex items-center gap-1 sm:gap-1.5 text-gray-400">
                 <button
                   type="button"
                   onClick={() => handleStartCall('video')}
                   title="Video Call"
-                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-all duration-150"
                 >
                   <Video size={18} />
                 </button>
@@ -530,7 +558,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={() => handleStartCall('audio')}
                   title="Voice Call"
-                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-all duration-150"
                 >
                   <Phone size={17} />
                 </button>
@@ -538,7 +566,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={() => setShowChatSearch((prev) => !prev)}
                   title="Search in Chat"
-                  className={`p-2 rounded-full transition ${
+                  className={`p-2.5 rounded-full transition-all duration-150 ${
                     showChatSearch
                       ? 'bg-[#00FF85]/15 text-[#00FF85]'
                       : 'hover:bg-white/10 hover:text-white'
@@ -550,7 +578,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={onToggleRightPanel}
                   title="Chat Info"
-                  className={`p-2 rounded-full transition ${
+                  className={`p-2.5 rounded-full transition-all duration-150 ${
                     showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -584,9 +612,9 @@ export default function ChatWindow({
               style={{
                 backgroundImage: 'radial-gradient(rgba(0, 255, 133, 0.04) 1px, transparent 1px)',
                 backgroundSize: '22px 22px',
-                overflowAnchor: 'auto',
+                overflowAnchor: 'none',
               }}
-              className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 pt-4 pb-6 flex flex-col ${slimScrollbar}`}
+              className={`flex-1 overflow-y-auto px-5 sm:px-9 lg:px-14 pt-5 pb-6 flex flex-col scroll-smooth ${slimScrollbar}`}
             >
               <div className="mt-auto" />
 
@@ -622,15 +650,15 @@ export default function ChatWindow({
                   <div
                     id={`msg-${msg.id}`}
                     key={msg.id}
-                    className={`flex items-center gap-1.5 group relative ${
+                    className={`sutra-msg-enter flex items-center gap-1.5 group relative ${
                       isMenuOpen || isReactOpen ? 'z-30' : ''
                     } ${isMe ? 'justify-end' : 'justify-start'} ${
-                      isSameSenderAsPrev ? 'mt-1' : 'mt-3'
-                    } ${hasReactions ? 'mb-3' : ''}`}
+                      isSameSenderAsPrev ? 'mt-1.5' : 'mt-3.5'
+                    } ${hasReactions ? 'mb-3.5' : ''}`}
                   >
                     {/* Hover Quick Actions (Left side for Sent messages) */}
                     {isMe && !msg.isDeleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -666,7 +694,7 @@ export default function ChatWindow({
 
                     {/* Message Bubble */}
                     <div
-                      className={`relative max-w-[82%] sm:max-w-[65%] px-3.5 py-2 shadow-sm transition-all ${
+                      className={`relative max-w-[82%] sm:max-w-[65%] px-4 py-2.5 shadow-sm transition-all duration-200 ${
                         isMe
                           ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
                               !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
@@ -727,7 +755,7 @@ export default function ChatWindow({
                           });
                         }}
                         title="Message options"
-                        className={`absolute top-1 right-1 p-1 rounded-full transition-opacity ${
+                        className={`absolute top-1.5 right-1.5 p-1 rounded-full transition-opacity duration-150 ${
                           isMenuOpen
                             ? 'opacity-100 bg-black/40 text-white'
                             : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
@@ -809,7 +837,7 @@ export default function ChatWindow({
                             src={msg.fileUrl}
                             alt={msg.fileName || 'Shared photo'}
                             onClick={() => setPreviewImageUrl(msg.fileUrl!)}
-                            className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95"
+                            className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95 transition"
                           />
                         </div>
                       )}
@@ -819,7 +847,7 @@ export default function ChatWindow({
                         <a
                           href={msg.fileUrl}
                           download={msg.fileName || 'document'}
-                          className="flex items-center gap-2.5 p-2 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
+                          className="flex items-center gap-2.5 p-2.5 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
                         >
                           <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
                             <FileText size={16} />
@@ -844,7 +872,7 @@ export default function ChatWindow({
                           </span>
                         ) : (
                           msg.text && (
-                            <span className="text-[14px] leading-[1.4] break-words whitespace-pre-wrap">
+                            <span className="text-[14px] leading-[1.42] break-words whitespace-pre-wrap">
                               {msg.text}
                             </span>
                           )
@@ -870,7 +898,7 @@ export default function ChatWindow({
                           title="Click to remove your reaction"
                           className={`absolute -bottom-3 ${
                             isMe ? 'right-2' : 'left-2'
-                          } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer`}
+                          } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer transition hover:scale-105`}
                         >
                           {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
                             <span key={em}>{em}</span>
@@ -886,7 +914,7 @@ export default function ChatWindow({
 
                     {/* Hover Quick Actions (Right side for Received messages) */}
                     {!isMe && !msg.isDeleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -925,7 +953,7 @@ export default function ChatWindow({
 
               {/* Live Animated Typing Bubble */}
               {isSomeoneTyping && (
-                <div className="flex justify-start mt-3">
+                <div className="sutra-msg-enter flex justify-start mt-3">
                   <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#101E1A] border border-white/[0.06] flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.3s]" />
                     <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.15s]" />
@@ -941,7 +969,7 @@ export default function ChatWindow({
                 type="button"
                 onClick={scrollToLatest}
                 title="Scroll to latest message"
-                className="absolute bottom-20 right-5 z-20 p-2.5 rounded-full bg-[#0B1915] hover:bg-[#112620] border border-white/15 text-[#00FF85] shadow-xl transition"
+                className="absolute bottom-20 right-6 z-20 p-2.5 rounded-full bg-[#0B1915] hover:bg-[#112620] border border-white/15 text-[#00FF85] shadow-xl transition-all duration-200 hover:scale-105"
               >
                 <ArrowDown size={18} />
               </button>
@@ -949,7 +977,7 @@ export default function ChatWindow({
 
             {/* Reply Preview Bar */}
             {replyingTo && (
-              <div className="px-4 py-2 bg-[#091713] border-t border-white/10 flex items-center justify-between gap-3 shrink-0">
+              <div className="px-5 py-2.5 bg-[#091713] border-t border-white/10 flex items-center justify-between gap-3 shrink-0">
                 <div className="pl-2.5 border-l-2 border-[#00FF85] min-w-0">
                   <p className="text-xs font-semibold text-[#00FF85]">
                     Replying to {replyingTo.senderName}
@@ -959,14 +987,14 @@ export default function ChatWindow({
                 <button
                   type="button"
                   onClick={() => setReplyingTo(null)}
-                  className="p-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white"
+                  className="p-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white transition"
                 >
                   <X size={16} />
                 </button>
               </div>
             )}
 
-            {/* Input Bar with Emoji Picker & Attachment Popover */}
+            {/* Input Bar */}
             <div className="relative shrink-0">
               <EmojiPickerPopover
                 isOpen={showEmojiPicker}
@@ -985,9 +1013,9 @@ export default function ChatWindow({
 
               <form
                 onSubmit={handleSubmit}
-                className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
+                className="px-4 sm:px-6 py-3 bg-[#07110E] border-t border-white/10"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -995,7 +1023,7 @@ export default function ChatWindow({
                       setShowAttachMenu(false);
                     }}
                     title="Insert Emoji"
-                    className={`p-2 rounded-full transition ${
+                    className={`p-2 rounded-full transition-all duration-150 ${
                       showEmojiPicker
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1010,7 +1038,7 @@ export default function ChatWindow({
                       setShowEmojiPicker(false);
                     }}
                     title="Attach Photo or Document"
-                    className={`p-2 rounded-full transition ${
+                    className={`p-2 rounded-full transition-all duration-150 ${
                       showAttachMenu
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1025,14 +1053,14 @@ export default function ChatWindow({
                     value={newMessage}
                     onChange={(e) => handleInputChange(e.target.value)}
                     placeholder="Type a message..."
-                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition min-w-0"
+                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition-all duration-150 min-w-0"
                   />
 
                   <button
                     type="submit"
                     disabled={!newMessage.trim()}
                     title="Send Message"
-                    className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition shadow-md shadow-[#00FF85]/15 shrink-0"
+                    className="p-2.5 rounded-full bg-[#00FF85] hover:bg-[#00e677] active:scale-95 disabled:opacity-40 text-[#040B0A] flex items-center justify-center transition-all duration-150 shadow-md shadow-[#00FF85]/15 shrink-0"
                   >
                     <Send size={17} />
                   </button>

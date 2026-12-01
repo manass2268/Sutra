@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, type CSSProperties } from 'react';
 import { Users, Search, Plus, MoreVertical, Check, CheckCheck, Ban } from 'lucide-react';
 import { type ChatRoom, type UserPresenceInfo, slimScrollbar } from '../../types/chat';
 
@@ -23,7 +23,7 @@ export default function ChatListSidebar({
 }: ChatListSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'All' | 'Unread' | 'Groups' | 'Pinned'>(defaultFilter);
-  const [chatListWidth, setChatListWidth] = useState(340);
+  const [chatListWidth, setChatListWidth] = useState(365);
 
   const isResizingRef = useRef(false);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -36,7 +36,7 @@ export default function ChatListSidebar({
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingRef.current || !sidebarRef.current) return;
       const leftEdge = sidebarRef.current.getBoundingClientRect().left;
-      const newWidth = Math.min(Math.max(e.clientX - leftEdge, 270), 500);
+      const newWidth = Math.min(Math.max(e.clientX - leftEdge, 310), 520);
       setChatListWidth(newWidth);
     };
 
@@ -87,8 +87,8 @@ export default function ChatListSidebar({
   const totalUnreadChats = chats.filter((c) => getUnreadCount(c) > 0).length;
 
   const formatTime = (timestamp: any) => {
-    if (!timestamp?.seconds) return '';
-    return new Date(timestamp.seconds * 1000).toLocaleTimeString([], {
+    const date = timestamp?.seconds ? new Date(timestamp.seconds * 1000) : new Date();
+    return date.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     });
@@ -104,40 +104,58 @@ export default function ChatListSidebar({
     return <Check size={14} className="text-gray-400 shrink-0" />;
   };
 
-  const filteredChats = chats.filter((chat) => {
-    const nameMatch = getChatName(chat).toLowerCase().includes(searchQuery.toLowerCase());
-    if (activeFilter === 'Groups') return nameMatch && chat.isGroup;
-    if (activeFilter === 'Unread') return nameMatch && getUnreadCount(chat) > 0;
-    return nameMatch;
-  });
+
+  const sortedAndFilteredChats = useMemo(() => {
+    const nowMs = Date.now();
+    return [...chats]
+      .sort((a, b) => {
+        const timeA = a.updatedAt?.seconds ? a.updatedAt.seconds * 1000 : nowMs;
+        const timeB = b.updatedAt?.seconds ? b.updatedAt.seconds * 1000 : nowMs;
+        return timeB - timeA;
+      })
+      .filter((chat) => {
+        const nameMatch = getChatName(chat).toLowerCase().includes(searchQuery.toLowerCase());
+        if (activeFilter === 'Groups') return nameMatch && chat.isGroup;
+        if (activeFilter === 'Unread') return nameMatch && getUnreadCount(chat) > 0;
+        if (activeFilter === 'Pinned') {
+          return nameMatch && Boolean((chat as ChatRoom & { isPinned?: boolean }).isPinned);
+        }
+        return nameMatch;
+      });
+  }, [chats, searchQuery, activeFilter, currentUserId, activeChat?.id]);
 
   return (
     <section
       ref={sidebarRef}
-      style={{ width: typeof window !== 'undefined' && window.innerWidth >= 768 ? `${chatListWidth}px` : undefined }}
-      className={`w-full md:w-auto bg-[#07110E] border-r border-white/10 flex-col shrink-0 relative ${
+      style={{ '--sidebar-w': `${chatListWidth}px` } as CSSProperties}
+      className={`w-full md:w-[var(--sidebar-w)] bg-[#07110E] border-r border-white/10 flex-col shrink-0 relative select-none ${
         activeChat ? 'hidden md:flex' : 'flex'
       }`}
     >
-      <div className="px-4 pt-4 pb-2.5 flex items-center justify-between shrink-0">
+      {/* Header */}
+      <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
         <h1 className="text-xl font-bold tracking-tight text-white">
           {defaultFilter === 'Groups' ? 'Groups' : 'Chats'}
         </h1>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={onOpenNewChat}
             title="New Chat / Group"
-            className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] text-gray-300 transition"
+            className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] text-gray-300 transition-colors"
           >
             <Plus size={19} />
           </button>
-          <button className="p-2 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition">
+          <button
+            type="button"
+            className="p-2 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition-colors"
+          >
             <MoreVertical size={18} />
           </button>
         </div>
       </div>
 
-      <div className="px-3 pb-2.5 shrink-0">
+      {/* Search Bar */}
+      <div className="px-4 pb-3 shrink-0">
         <div className="relative">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
           <input
@@ -145,25 +163,26 @@ export default function ChatListSidebar({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search or start a new chat"
-            className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2 rounded-lg border border-white/5 focus:outline-none focus:border-[#00FF85]/40 transition"
+            className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2.5 rounded-xl border border-white/[0.07] focus:outline-none focus:border-[#00FF85]/45 transition-colors"
           />
         </div>
       </div>
 
-      <div className="px-3 pb-2.5 flex items-center gap-1.5 flex-wrap shrink-0 border-b border-white/5">
+      {/* Filter Pills */}
+      <div className="px-4 pb-3 flex items-center gap-2 flex-wrap shrink-0 border-b border-white/[0.06]">
         {(['All', 'Unread', 'Groups', 'Pinned'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveFilter(tab)}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-150 flex items-center gap-1.5 ${
               activeFilter === tab
-                ? 'bg-[#00FF85]/20 text-[#00FF85] border border-[#00FF85]/30'
+                ? 'bg-[#00FF85]/20 text-[#00FF85] border border-[#00FF85]/35 shadow-sm'
                 : 'bg-[#0C1B17] text-gray-400 hover:bg-white/10 hover:text-gray-200 border border-transparent'
             }`}
           >
             <span>{tab}</span>
             {tab === 'Unread' && totalUnreadChats > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#00FF85] text-[#040B0A]">
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none bg-[#00FF85] text-[#040B0A]">
                 {totalUnreadChats}
               </span>
             )}
@@ -171,8 +190,9 @@ export default function ChatListSidebar({
         ))}
       </div>
 
-      <div className={`flex-1 overflow-y-auto ${slimScrollbar}`}>
-        {filteredChats.length === 0 ? (
+      {/* Chat Rows */}
+      <div className={`flex-1 overflow-y-auto py-2 px-2 space-y-1 ${slimScrollbar}`}>
+        {sortedAndFilteredChats.length === 0 ? (
           <div className="text-center py-14 px-4">
             <p className="text-sm text-gray-500 mb-4">
               {activeFilter === 'Unread' ? 'No unread messages.' : 'No chats found.'}
@@ -180,14 +200,14 @@ export default function ChatListSidebar({
             {activeFilter !== 'Unread' && (
               <button
                 onClick={onOpenNewChat}
-                className="text-xs bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] px-4 py-2 rounded-full font-bold transition"
+                className="text-xs bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] px-4 py-2.5 rounded-full font-bold transition"
               >
                 + Start a New Chat
               </button>
             )}
           </div>
         ) : (
-          filteredChats.map((chat) => {
+          sortedAndFilteredChats.map((chat) => {
             const isSelected = activeChat?.id === chat.id;
             const name = getChatName(chat);
             const avatar = getChatAvatar(chat);
@@ -203,19 +223,26 @@ export default function ChatListSidebar({
               <div
                 key={chat.id}
                 onClick={() => onSelectChat(chat)}
-                className={`flex items-center gap-3 px-3.5 py-3 cursor-pointer transition border-b border-white/[0.04] ${
-                  isSelected ? 'bg-[#0F241D]' : 'hover:bg-white/[0.04]'
+                className={`flex items-center gap-3.5 px-3.5 py-3 rounded-xl cursor-pointer transition-all duration-200 ${
+                  isSelected
+                    ? 'bg-[#0F261E] border border-[#00FF85]/20 shadow-sm'
+                    : 'border border-transparent hover:bg-white/[0.04]'
                 }`}
               >
+                {/* Avatar */}
                 <div className="relative shrink-0">
                   {chat.isGroup ? (
                     <div className="w-12 h-12 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
                       <Users size={20} />
                     </div>
                   ) : avatar ? (
-                    <img src={avatar} alt={name} className="w-12 h-12 rounded-full object-cover" />
+                    <img
+                      src={avatar}
+                      alt={name}
+                      className="w-12 h-12 rounded-full object-cover border border-white/10"
+                    />
                   ) : (
-                    <div className="w-12 h-12 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center font-bold text-base">
+                    <div className="w-12 h-12 rounded-full bg-[#0F2E22] border border-[#00FF85]/20 text-[#00FF85] flex items-center justify-center font-bold text-base">
                       {name.charAt(0).toUpperCase()}
                     </div>
                   )}
@@ -224,27 +251,29 @@ export default function ChatListSidebar({
                   )}
                 </div>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex justify-between items-baseline mb-0.5">
+                {/* Name, Timestamp & Last Message */}
+                <div className="flex-1 min-w-0 overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <h3
-                      className={`text-[15px] truncate ${
+                      className={`text-[15px] leading-snug truncate ${
                         unread > 0 ? 'font-bold text-white' : 'font-medium text-gray-100'
                       }`}
                     >
                       {name}
                     </h3>
                     <span
-                      className={`text-[11px] shrink-0 ml-2 ${
-                        unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-500'
+                      className={`text-[11px] tabular-nums shrink-0 pl-1 ${
+                        unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-400'
                       }`}
                     >
                       {formatTime(chat.updatedAt)}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center gap-2">
+
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isOtherTyping ? (
-                        <p className="text-[13px] text-[#00FF85] font-semibold truncate">
+                        <p className="text-[13px] text-[#00FF85] font-semibold truncate animate-pulse">
                           typing...
                         </p>
                       ) : (
@@ -281,10 +310,11 @@ export default function ChatListSidebar({
         )}
       </div>
 
+      {/* Drag Resize Handle */}
       <div
         onMouseDown={startResizing}
         title="Drag to resize"
-        className="hidden md:block absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
+        className="hidden md:block absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
       />
     </section>
   );
