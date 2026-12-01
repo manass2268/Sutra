@@ -16,6 +16,10 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
+import {
+  enableMobilePushNotifications,
+  showPwaNotification,
+} from '../../lib/notifications';
 import EmojiPickerPopover from '../../components/chat/EmojiPickerPopover';
 import AttachmentMenu, { type ChatAttachmentPayload } from '../../components/chat/AttachmentMenu';
 import ChatSearchBar from '../../components/chat/ChatSearchBar';
@@ -44,6 +48,7 @@ import {
   Download,
   Bell,
   BellOff,
+  BellRing,
   Trash2,
 } from 'lucide-react';
 
@@ -99,6 +104,14 @@ export default function DashboardPage() {
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
 
+  // Mobile PWA Notification Permission State
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'denied'
+  );
+  const [dismissedNotifBanner, setDismissedNotifBanner] = useState(false);
+
   // Interactive Chat Features State
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -112,6 +125,16 @@ export default function DashboardPage() {
     'media' | 'pinned' | 'docs' | 'settings' | null
   >(null);
   const [isClearingChat, setIsClearingChat] = useState(false);
+
+  // Refs for real-time notification tracking without re-subscribing Firestore
+  const activeChatIdRef = useRef<string | null>(null);
+  activeChatIdRef.current = activeChat?.id || null;
+
+  const mutedChatIdsRef = useRef<Record<string, boolean>>({});
+  mutedChatIdsRef.current = mutedChatIds;
+
+  const isInitialChatsSnapshotRef = useRef(true);
+  const lastNotifiedSecRef = useRef<Record<string, number>>({});
 
   // Resizable Chats Sidebar State
   const [chatListWidth, setChatListWidth] = useState(340);
@@ -163,17 +186,32 @@ export default function DashboardPage() {
     document.body.style.userSelect = 'none';
   };
 
-  // 1. Auth Listener
+  // 1. Auth Listener + Auto-sync FCM Token if permission already granted
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       if (!user) {
         navigate('/login');
       } else {
         setCurrentUser(user);
+        if (typeof window !== 'undefined' && 'Notification' in window) {
+          setNotifPermission(Notification.permission);
+          if (Notification.permission === 'granted') {
+            enableMobilePushNotifications(user.uid).catch(() => {});
+          }
+        }
       }
     });
     return () => unsub();
   }, [navigate]);
+
+  const handleEnableNotifications = async () => {
+    if (!currentUser) return;
+    const perm = await enableMobilePushNotifications(currentUser.uid);
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      await showPwaNotification('SUTRAA Alerts Enabled', 'You will now receive message notifications on your phone.');
+    }
+  };
 
   // Helper: Mark active chat as read
   const markChatAsRead = async (chatId: string) => {
@@ -187,9 +225,10 @@ export default function DashboardPage() {
     }
   };
 
-  // 2. Real-time Chats Listener
+  // 2. Real-time Chats Listener + Mobile PWA Incoming Message Alert
   useEffect(() => {
     if (!currentUser) return;
+    isInitialChatsSnapshotRef.current = true;
 
     const q = query(
       collection(db, 'chats'),
@@ -207,6 +246,39 @@ export default function DashboardPage() {
         const timeB = b.updatedAt?.seconds || 0;
         return timeB - timeA;
       });
+
+      if (isInitialChatsSnapshotRef.current) {
+        chatList.forEach((c) => {
+          lastNotifiedSecRef.current[c.id] = c.updatedAt?.seconds || 0;
+        });
+        isInitialChatsSnapshotRef.current = false;
+      } else {
+        chatList.forEach((c) => {
+          const updatedSec = c.updatedAt?.seconds || 0;
+          const prevSec = lastNotifiedSecRef.current[c.id] || 0;
+
+          if (updatedSec > prevSec) {
+            lastNotifiedSecRef.current[c.id] = updatedSec;
+
+            const isFromOther = Boolean(c.lastSenderId && c.lastSenderId !== currentUser.uid);
+            const isMuted = Boolean(mutedChatIdsRef.current[c.id]);
+            const isChatHiddenOrUnfocused =
+              document.hidden || activeChatIdRef.current !== c.id;
+
+            if (isFromOther && !isMuted && isChatHiddenOrUnfocused) {
+              const senderName =
+                (c.lastSenderId && c.participantDetails?.[c.lastSenderId]?.displayName) ||
+                'SUTRAA';
+              const notifTitle = c.isGroup
+                ? `${c.name || 'Group'} • ${senderName}`
+                : senderName;
+              const notifBody = c.lastMessage || 'Sent you a message';
+
+              showPwaNotification(notifTitle, notifBody, c.id).catch(() => {});
+            }
+          }
+        });
+      }
 
       setChats(chatList);
     });
@@ -617,6 +689,34 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
+
+        {/* Mobile PWA Notification Opt-In Banner */}
+        {notifPermission === 'default' && !dismissedNotifBanner && (
+          <div className="mx-3 mb-2.5 px-3 py-2 rounded-xl bg-[#0D261E] border border-[#00FF85]/30 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <BellRing size={15} className="text-[#00FF85] shrink-0" />
+              <span className="text-[11px] text-gray-200 leading-tight">
+                Turn on phone notifications for new messages
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                className="px-2.5 py-1 rounded-full bg-[#00FF85] hover:bg-[#00e677] text-[#040B0A] text-[11px] font-bold transition"
+              >
+                Enable
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedNotifBanner(true)}
+                className="p-1 text-gray-400 hover:text-white"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="px-3 pb-2.5 shrink-0">
           <div className="relative">
