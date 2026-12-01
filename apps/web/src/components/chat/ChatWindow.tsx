@@ -94,6 +94,10 @@ export default function ChatWindow({
   const [replyingTo, setReplyingTo] = useState<ReplyPreview | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
 
+  // Genuine Unread Anchor State
+  const [firstUnreadMsgId, setFirstUnreadMsgId] = useState<string | null>(null);
+  const [sessionUnreadCount, setSessionUnreadCount] = useState(0);
+
   // Interactive Features State
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -105,9 +109,11 @@ export default function ChatWindow({
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const pendingInitialJumpChatIdRef = useRef<string | null>(null);
+  const checkedUnreadChatIdRef = useRef<string | null>(null);
+  const scrolledToUnreadChatIdRef = useRef<string | null>(null);
+  const initialUnreadCountRef = useRef(0);
   const isNearBottomRef = useRef(true);
-  const prevMsgCountRef = useRef(0);
+  const initialMsgCountRef = useRef<number | null>(null);
 
   const typingParticipantNames = activeChat
     ? activeChat.participants
@@ -117,7 +123,7 @@ export default function ChatWindow({
 
   const isSomeoneTyping = typingParticipantNames.length > 0;
 
-  // Chat change hote hi instant bottom positioning & popovers reset
+  // Step 1: Chat switch hote hi state reset aur genuine unread count capture karein
   useLayoutEffect(() => {
     setReplyingTo(null);
     setOpenMenu(null);
@@ -128,50 +134,74 @@ export default function ChatWindow({
     setHighlightedMsgId(null);
     setCallNotice('');
     setShowScrollDownBtn(false);
-    isNearBottomRef.current = true;
-    prevMsgCountRef.current = 0;
-    pendingInitialJumpChatIdRef.current = activeChat?.id || null;
+    setFirstUnreadMsgId(null);
 
-    const container = messagesContainerRef.current;
-    if (container) {
-      container.scrollTop = container.scrollHeight;
+    isNearBottomRef.current = true;
+    checkedUnreadChatIdRef.current = null;
+    scrolledToUnreadChatIdRef.current = null;
+    initialMsgCountRef.current = null;
+
+    const unreadOnOpen =
+      (currentUserId && activeChat?.unreadCounts?.[currentUserId]) || 0;
+    initialUnreadCountRef.current = unreadOnOpen;
+    setSessionUnreadCount(unreadOnOpen);
+
+    // Ensure flex-col-reverse container starts cleanly at bottom (scrollTop = 0)
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = 0;
     }
   }, [activeChat?.id]);
 
-  // Smooth bottom scroll ONLY when message count increases or typing starts (no double-jump on timestamp confirm)
+  // Step 2: Sirf tabhi unread message locate karein jab unreadCount > 0 ho
   useLayoutEffect(() => {
-    const container = messagesContainerRef.current;
-    if (!container || !activeChat?.id) return;
+    if (!activeChat?.id || messages.length === 0) return;
 
-    const isInitialOpen = pendingInitialJumpChatIdRef.current === activeChat.id;
-    const countIncreased = messages.length > prevMsgCountRef.current;
-    prevMsgCountRef.current = messages.length;
+    if (initialMsgCountRef.current === null) {
+      initialMsgCountRef.current = messages.length;
+    }
 
-    const lastMsg = messages[messages.length - 1];
-    const isLastMsgMine = Boolean(lastMsg && lastMsg.senderId === currentUserId);
+    if (checkedUnreadChatIdRef.current === activeChat.id) return;
+    checkedUnreadChatIdRef.current = activeChat.id;
 
-    if (isInitialOpen) {
-      container.scrollTop = container.scrollHeight;
-      requestAnimationFrame(() => {
-        if (messagesContainerRef.current) {
-          messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
-        }
-      });
-      if (messages.length > 0) {
-        pendingInitialJumpChatIdRef.current = null;
-      }
+    const unreadCount = initialUnreadCountRef.current;
+    if (unreadCount <= 0) {
+      // Zero unread messages -> flex-col-reverse automatically renders exact bottom!
       return;
     }
 
-    if ((countIncreased || isSomeoneTyping) && (isNearBottomRef.current || isLastMsgMine)) {
-      requestAnimationFrame(() => {
-        messagesContainerRef.current?.scrollTo({
-          top: messagesContainerRef.current.scrollHeight,
-          behavior: 'smooth',
-        });
-      });
+    // Sirf user ke last sent message ke BAAD aaye hue messages ko hi unread maanein
+    let lastMyMsgIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].senderId === currentUserId) {
+        lastMyMsgIdx = i;
+        break;
+      }
     }
-  }, [messages.length, isSomeoneTyping, activeChat?.id, currentUserId]);
+
+    const unreadCandidates = messages
+      .slice(lastMyMsgIdx + 1)
+      .filter((m) => m.senderId !== currentUserId && !m.isDeleted);
+
+    if (unreadCandidates.length > 0) {
+      const startIdx = Math.max(0, unreadCandidates.length - unreadCount);
+      const targetMsg = unreadCandidates[startIdx];
+      if (targetMsg) {
+        setFirstUnreadMsgId(targetMsg.id);
+      }
+    }
+  }, [messages, activeChat?.id, currentUserId]);
+
+  // Step 3: Agar genuine unread message hai toh seedha us par instant jump karein
+  useLayoutEffect(() => {
+    if (!firstUnreadMsgId || !activeChat?.id) return;
+    if (scrolledToUnreadChatIdRef.current === activeChat.id) return;
+
+    const targetEl = document.getElementById(`msg-${firstUnreadMsgId}`);
+    if (targetEl) {
+      scrolledToUnreadChatIdRef.current = activeChat.id;
+      targetEl.scrollIntoView({ behavior: 'auto', block: 'center' });
+    }
+  }, [firstUnreadMsgId, activeChat?.id]);
 
   useEffect(() => {
     if (!openMenu && !reactPicker) return;
@@ -183,12 +213,12 @@ export default function ChatWindow({
     return () => window.removeEventListener('click', handleOutsideClick);
   }, [openMenu, reactPicker]);
 
+  // In flex-col-reverse, scrollTop is 0 at the bottom and negative when scrolled up
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
     if (!container) return;
 
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const distanceFromBottom = Math.abs(container.scrollTop);
     isNearBottomRef.current = distanceFromBottom < 140;
     setShowScrollDownBtn(distanceFromBottom > 240);
   };
@@ -197,7 +227,7 @@ export default function ChatWindow({
     const container = messagesContainerRef.current;
     if (!container) return;
     container.scrollTo({
-      top: container.scrollHeight,
+      top: 0,
       behavior: 'smooth',
     });
     setShowScrollDownBtn(false);
@@ -315,11 +345,12 @@ export default function ChatWindow({
     setNewMessage('');
     setReplyingTo(null);
     setShowEmojiPicker(false);
+    setFirstUnreadMsgId(null);
     isNearBottomRef.current = true;
+    messagesContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     await onSendMessage(text, replyPayload);
   };
 
-  // Send Photo or PDF/Document directly to Firestore
   const handleSendAttachment = async (payload: ChatAttachmentPayload) => {
     if (!activeChat || !currentUserId) return;
 
@@ -328,6 +359,9 @@ export default function ChatWindow({
       myDetails?.displayName || auth.currentUser?.displayName || 'SUTRAA User';
     const senderPhoto =
       myDetails?.photoURL || auth.currentUser?.photoURL || '';
+
+    setFirstUnreadMsgId(null);
+    messagesContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
 
     await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
       text: '',
@@ -363,7 +397,6 @@ export default function ChatWindow({
     isNearBottomRef.current = true;
   };
 
-  // Start Voice or Video Call + Log call message in chat
   const handleStartCall = async (type: 'audio' | 'video') => {
     if (!activeChat || !currentUserId) return;
     if (activeChat.isGroup) {
@@ -441,15 +474,15 @@ export default function ChatWindow({
         @keyframes sutraMsgSlideIn {
           0% {
             opacity: 0;
-            transform: translateY(8px) scale(0.985);
+            transform: translateY(6px);
           }
           100% {
             opacity: 1;
-            transform: translateY(0) scale(1);
+            transform: translateY(0);
           }
         }
         .sutra-msg-enter {
-          animation: sutraMsgSlideIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+          animation: sutraMsgSlideIn 0.16s ease-out both;
         }
       `}</style>
 
@@ -464,7 +497,7 @@ export default function ChatWindow({
       {previewImageUrl && (
         <div
           onClick={() => setPreviewImageUrl(null)}
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 transition-opacity"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
         >
           <button
             type="button"
@@ -550,7 +583,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={() => handleStartCall('video')}
                   title="Video Call"
-                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-all duration-150"
+                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-colors"
                 >
                   <Video size={18} />
                 </button>
@@ -558,7 +591,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={() => handleStartCall('audio')}
                   title="Voice Call"
-                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-all duration-150"
+                  className="p-2.5 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition-colors"
                 >
                   <Phone size={17} />
                 </button>
@@ -566,7 +599,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={() => setShowChatSearch((prev) => !prev)}
                   title="Search in Chat"
-                  className={`p-2.5 rounded-full transition-all duration-150 ${
+                  className={`p-2.5 rounded-full transition-colors ${
                     showChatSearch
                       ? 'bg-[#00FF85]/15 text-[#00FF85]'
                       : 'hover:bg-white/10 hover:text-white'
@@ -578,7 +611,7 @@ export default function ChatWindow({
                   type="button"
                   onClick={onToggleRightPanel}
                   title="Chat Info"
-                  className={`p-2.5 rounded-full transition-all duration-150 ${
+                  className={`p-2.5 rounded-full transition-colors ${
                     showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -605,362 +638,378 @@ export default function ChatWindow({
               </div>
             )}
 
-            {/* Messages Area */}
+            {/* Messages Area: flex-col-reverse anchors scroll natively at the bottom on frame 1 */}
             <div
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
               style={{
                 backgroundImage: 'radial-gradient(rgba(0, 255, 133, 0.04) 1px, transparent 1px)',
                 backgroundSize: '22px 22px',
-                overflowAnchor: 'none',
               }}
-              className={`flex-1 overflow-y-auto px-5 sm:px-9 lg:px-14 pt-5 pb-6 flex flex-col scroll-smooth ${slimScrollbar}`}
+              className={`flex-1 overflow-y-auto flex flex-col-reverse ${slimScrollbar}`}
             >
-              <div className="mt-auto" />
-
-              <div className="flex justify-center mb-4">
-                <span className="px-3.5 py-1 rounded-full bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
-                  Today
-                </span>
-              </div>
-
-              {messages.length === 0 && (
-                <div className="my-6 text-center">
-                  <p className="inline-block px-4 py-2 rounded-xl bg-[#0B1915] border border-white/5 text-xs text-gray-400">
-                    Messages are private. Say hello to start the conversation!
-                  </p>
+              <div className="px-5 sm:px-9 lg:px-14 pt-5 pb-6 flex flex-col">
+                <div className="flex justify-center mb-4">
+                  <span className="px-3.5 py-1 rounded-full bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
+                    Today
+                  </span>
                 </div>
-              )}
 
-              {messages.map((rawMsg, idx) => {
-                const msg = rawMsg as ExtendedMessage;
-                const isMe = msg.senderId === currentUserId;
-                const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
-                const isLastMessage = idx === messages.length - 1;
-                const status = resolveMessageStatus(msg, isLastMessage);
-                const isMenuOpen = openMenu?.id === msg.id;
-                const isReactOpen = reactPicker?.id === msg.id;
-                const isHighlighted = highlightedMsgId === msg.id;
+                {messages.length === 0 && (
+                  <div className="my-6 text-center">
+                    <p className="inline-block px-4 py-2 rounded-xl bg-[#0B1915] border border-white/5 text-xs text-gray-400">
+                      Messages are private. Say hello to start the conversation!
+                    </p>
+                  </div>
+                )}
 
-                const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
-                const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
+                {messages.map((rawMsg, idx) => {
+                  const msg = rawMsg as ExtendedMessage;
+                  const isMe = msg.senderId === currentUserId;
+                  const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                  const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
+                  const isLastMessage = idx === messages.length - 1;
+                  const status = resolveMessageStatus(msg, isLastMessage);
+                  const isMenuOpen = openMenu?.id === msg.id;
+                  const isReactOpen = reactPicker?.id === msg.id;
+                  const isHighlighted = highlightedMsgId === msg.id;
+                  const isFirstUnread = firstUnreadMsgId === msg.id;
+                  const isNewlyArrived =
+                    initialMsgCountRef.current !== null && idx >= initialMsgCountRef.current;
 
-                return (
-                  <div
-                    id={`msg-${msg.id}`}
-                    key={msg.id}
-                    className={`sutra-msg-enter flex items-center gap-1.5 group relative ${
-                      isMenuOpen || isReactOpen ? 'z-30' : ''
-                    } ${isMe ? 'justify-end' : 'justify-start'} ${
-                      isSameSenderAsPrev ? 'mt-1.5' : 'mt-3.5'
-                    } ${hasReactions ? 'mb-3.5' : ''}`}
-                  >
-                    {/* Hover Quick Actions (Left side for Sent messages) */}
-                    {isMe && !msg.isDeleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenu(null);
-                            if (isReactOpen) {
-                              setReactPicker(null);
-                              return;
-                            }
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const containerTop =
-                              messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
-                            setReactPicker({
-                              id: msg.id,
-                              openDownward: rect.top - containerTop < 65,
-                            });
-                          }}
-                          title="React"
-                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                        >
-                          <Smile size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerReply(msg)}
-                          title="Reply"
-                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                        >
-                          <Reply size={15} />
-                        </button>
-                      </div>
-                    )}
+                  const reactionEntries = msg.reactions ? Object.entries(msg.reactions) : [];
+                  const hasReactions = reactionEntries.length > 0 && !msg.isDeleted;
 
-                    {/* Message Bubble */}
-                    <div
-                      className={`relative max-w-[82%] sm:max-w-[65%] px-4 py-2.5 shadow-sm transition-all duration-200 ${
-                        isMe
-                          ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
-                              !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
-                            }`
-                          : `bg-[#101E1A] border border-white/[0.06] text-gray-100 rounded-2xl ${
-                              !isSameSenderAsPrev ? 'rounded-tl-sm' : ''
-                            }`
-                      } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
-                    >
-                      {/* Emoji Reaction Picker Popover */}
-                      {isReactOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute ${
-                            reactPicker?.openDownward ? 'top-9' : '-top-11'
-                          } ${
-                            isMe ? 'right-0' : 'left-0'
-                          } z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
-                        >
-                          {QUICK_REACTIONS.map((emoji) => {
-                            const mySelected = currentUserId && msg.reactions?.[currentUserId] === emoji;
-                            return (
-                              <button
-                                key={emoji}
-                                type="button"
-                                onClick={() => {
-                                  setReactPicker(null);
-                                  onToggleReaction(msg.id, emoji);
-                                }}
-                                className={`w-7 h-7 rounded-full flex items-center justify-center text-base hover:scale-125 transition-transform ${
-                                  mySelected ? 'bg-[#00FF85]/20' : ''
-                                }`}
-                              >
-                                {emoji}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Dropdown Arrow Trigger */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setReactPicker(null);
-                          if (isMenuOpen) {
-                            setOpenMenu(null);
-                            return;
-                          }
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const containerBottom =
-                            messagesContainerRef.current?.getBoundingClientRect().bottom ??
-                            window.innerHeight;
-                          setOpenMenu({
-                            id: msg.id,
-                            openUpward: containerBottom - rect.bottom < 165,
-                          });
-                        }}
-                        title="Message options"
-                        className={`absolute top-1.5 right-1.5 p-1 rounded-full transition-opacity duration-150 ${
-                          isMenuOpen
-                            ? 'opacity-100 bg-black/40 text-white'
-                            : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
-                        }`}
-                      >
-                        <ChevronDown size={14} />
-                      </button>
-
-                      {/* Options Dropdown */}
-                      {isMenuOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute ${
-                            openMenu?.openUpward ? 'bottom-8' : 'top-7'
-                          } ${
-                            isMe ? 'right-1' : 'left-1'
-                          } z-40 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
-                        >
-                          {!msg.isDeleted && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenu(null);
-                                triggerReply(msg);
-                              }}
-                              className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
-                            >
-                              <Reply size={13} className="text-[#00FF85]" />
-                              <span>Reply</span>
-                            </button>
-                          )}
-                          {isMe && !msg.isDeleted && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenu(null);
-                                onDeleteForEveryone(msg.id);
-                              }}
-                              className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"
-                            >
-                              <Trash2 size={13} />
-                              <span>Delete for everyone</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenu(null);
-                              onDeleteForMe(msg.id);
-                            }}
-                            className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
-                          >
-                            <Trash2 size={13} className="text-gray-400" />
-                            <span>Delete for me</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Quoted Reply Block */}
-                      {msg.replyTo && !msg.isDeleted && (
-                        <div className="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[#00FF85] text-xs">
-                          <p className="font-semibold text-[#00FF85] text-[11px]">
-                            {msg.replyTo.senderName}
-                          </p>
-                          <p className="text-gray-300 truncate max-w-[240px]">{msg.replyTo.text}</p>
-                        </div>
-                      )}
-
-                      {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
-                        <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5 pr-4">
-                          {msg.senderName}
-                        </p>
-                      )}
-
-                      {/* Image Attachment Preview */}
-                      {!msg.isDeleted && msg.fileType === 'image' && msg.fileUrl && (
-                        <div className="mb-1.5 pt-0.5 pr-3">
-                          <img
-                            src={msg.fileUrl}
-                            alt={msg.fileName || 'Shared photo'}
-                            onClick={() => setPreviewImageUrl(msg.fileUrl!)}
-                            className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95 transition"
-                          />
-                        </div>
-                      )}
-
-                      {/* Document Attachment Card */}
-                      {!msg.isDeleted && msg.fileType === 'document' && msg.fileUrl && (
-                        <a
-                          href={msg.fileUrl}
-                          download={msg.fileName || 'document'}
-                          className="flex items-center gap-2.5 p-2.5 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
-                            <FileText size={16} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-medium text-white truncate">
-                              {msg.fileName || 'Attachment'}
-                            </p>
-                            {msg.fileSize && (
-                              <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
-                            )}
-                          </div>
-                          <Download size={14} className="text-[#00FF85] shrink-0" />
-                        </a>
-                      )}
-
-                      <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
-                        {msg.isDeleted ? (
-                          <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
-                            <Ban size={13} className="shrink-0" />
-                            This message was deleted
+                  return (
+                    <div key={msg.id} className="flex flex-col">
+                      {/* Genuine Unread Messages Banner */}
+                      {isFirstUnread && (
+                        <div className="my-3.5 flex items-center gap-3">
+                          <div className="h-px flex-1 bg-[#00FF85]/25" />
+                          <span className="px-3.5 py-1 rounded-full bg-[#0C261D] border border-[#00FF85]/35 text-[11px] font-semibold text-[#00FF85] shadow-sm">
+                            {sessionUnreadCount > 1
+                              ? `${sessionUnreadCount} Unread Messages`
+                              : 'Unread Messages'}
                           </span>
-                        ) : (
-                          msg.text && (
-                            <span className="text-[14px] leading-[1.42] break-words whitespace-pre-wrap">
-                              {msg.text}
-                            </span>
-                          )
+                          <div className="h-px flex-1 bg-[#00FF85]/25" />
+                        </div>
+                      )}
+
+                      <div
+                        id={`msg-${msg.id}`}
+                        className={`${isNewlyArrived ? 'sutra-msg-enter' : ''} flex items-center gap-1.5 group relative ${
+                          isMenuOpen || isReactOpen ? 'z-30' : ''
+                        } ${isMe ? 'justify-end' : 'justify-start'} ${
+                          isSameSenderAsPrev && !isFirstUnread ? 'mt-1.5' : 'mt-3.5'
+                        } ${hasReactions ? 'mb-3.5' : ''}`}
+                      >
+                        {/* Hover Quick Actions (Left side for Sent messages) */}
+                        {isMe && !msg.isDeleted && (
+                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenu(null);
+                                if (isReactOpen) {
+                                  setReactPicker(null);
+                                  return;
+                                }
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const containerTop =
+                                  messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                                setReactPicker({
+                                  id: msg.id,
+                                  openDownward: rect.top - containerTop < 65,
+                                });
+                              }}
+                              title="React"
+                              className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                            >
+                              <Smile size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => triggerReply(msg)}
+                              title="Reply"
+                              className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                            >
+                              <Reply size={15} />
+                            </button>
+                          </div>
                         )}
 
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
-                            isMe ? 'text-gray-300/75' : 'text-gray-400/80'
-                          }`}
-                        >
-                          {formatTime(msg.createdAt)}
-                          {isMe && !msg.isDeleted && renderTickIcon(status)}
-                        </span>
-                      </div>
-
-                      {/* Reaction Pill Badge */}
-                      {hasReactions && (
+                        {/* Message Bubble */}
                         <div
-                          onClick={() => {
-                            const myEmoji = currentUserId ? msg.reactions?.[currentUserId] : undefined;
-                            if (myEmoji) onToggleReaction(msg.id, myEmoji);
-                          }}
-                          title="Click to remove your reaction"
-                          className={`absolute -bottom-3 ${
-                            isMe ? 'right-2' : 'left-2'
-                          } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer transition hover:scale-105`}
+                          className={`relative max-w-[82%] sm:max-w-[65%] px-4 py-2.5 shadow-sm transition-colors ${
+                            isMe
+                              ? `bg-[#0D2E23] border border-[#00FF85]/20 text-gray-100 rounded-2xl ${
+                                  !isSameSenderAsPrev ? 'rounded-tr-sm' : ''
+                                }`
+                              : `bg-[#101E1A] border border-white/[0.06] text-gray-100 rounded-2xl ${
+                                  !isSameSenderAsPrev || isFirstUnread ? 'rounded-tl-sm' : ''
+                                }`
+                          } ${isHighlighted ? 'ring-2 ring-[#00FF85]' : ''}`}
                         >
-                          {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
-                            <span key={em}>{em}</span>
-                          ))}
-                          {reactionEntries.length > 1 && (
-                            <span className="text-[10px] text-gray-300 font-semibold">
-                              {reactionEntries.length}
+                          {/* Emoji Reaction Picker Popover */}
+                          {isReactOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={`absolute ${
+                                reactPicker?.openDownward ? 'top-9' : '-top-11'
+                              } ${
+                                isMe ? 'right-0' : 'left-0'
+                              } z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[#0B1915] border border-white/15 shadow-2xl`}
+                            >
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const mySelected = currentUserId && msg.reactions?.[currentUserId] === emoji;
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => {
+                                      setReactPicker(null);
+                                      onToggleReaction(msg.id, emoji);
+                                    }}
+                                    className={`w-7 h-7 rounded-full flex items-center justify-center text-base hover:scale-125 transition-transform ${
+                                      mySelected ? 'bg-[#00FF85]/20' : ''
+                                    }`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Dropdown Arrow Trigger */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReactPicker(null);
+                              if (isMenuOpen) {
+                                setOpenMenu(null);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const containerBottom =
+                                messagesContainerRef.current?.getBoundingClientRect().bottom ??
+                                window.innerHeight;
+                              setOpenMenu({
+                                id: msg.id,
+                                openUpward: containerBottom - rect.bottom < 165,
+                              });
+                            }}
+                            title="Message options"
+                            className={`absolute top-1.5 right-1.5 p-1 rounded-full transition-opacity duration-150 ${
+                              isMenuOpen
+                                ? 'opacity-100 bg-black/40 text-white'
+                                : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 bg-black/30 text-gray-300 hover:text-white'
+                            }`}
+                          >
+                            <ChevronDown size={14} />
+                          </button>
+
+                          {/* Options Dropdown */}
+                          {isMenuOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={`absolute ${
+                                openMenu?.openUpward ? 'bottom-8' : 'top-7'
+                              } ${
+                                isMe ? 'right-1' : 'left-1'
+                              } z-40 w-44 bg-[#0B1915] border border-white/15 rounded-xl shadow-2xl py-1 text-xs`}
+                            >
+                              {!msg.isDeleted && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    triggerReply(msg);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
+                                >
+                                  <Reply size={13} className="text-[#00FF85]" />
+                                  <span>Reply</span>
+                                </button>
+                              )}
+                              {isMe && !msg.isDeleted && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenu(null);
+                                    onDeleteForEveryone(msg.id);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"
+                                >
+                                  <Trash2 size={13} />
+                                  <span>Delete for everyone</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onDeleteForMe(msg.id);
+                                }}
+                                className="w-full px-3.5 py-2 text-left text-gray-200 hover:bg-white/10 flex items-center gap-2 transition"
+                              >
+                                <Trash2 size={13} className="text-gray-400" />
+                                <span>Delete for me</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Quoted Reply Block */}
+                          {msg.replyTo && !msg.isDeleted && (
+                            <div className="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 border-[#00FF85] text-xs">
+                              <p className="font-semibold text-[#00FF85] text-[11px]">
+                                {msg.replyTo.senderName}
+                              </p>
+                              <p className="text-gray-300 truncate max-w-[240px]">{msg.replyTo.text}</p>
+                            </div>
+                          )}
+
+                          {!isMe && activeChat.isGroup && (!isSameSenderAsPrev || isFirstUnread) && (
+                            <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5 pr-4">
+                              {msg.senderName}
+                            </p>
+                          )}
+
+                          {/* Image Attachment Preview */}
+                          {!msg.isDeleted && msg.fileType === 'image' && msg.fileUrl && (
+                            <div className="mb-1.5 pt-0.5 pr-3">
+                              <img
+                                src={msg.fileUrl}
+                                alt={msg.fileName || 'Shared photo'}
+                                onClick={() => setPreviewImageUrl(msg.fileUrl!)}
+                                className="max-h-60 w-auto rounded-xl object-cover cursor-pointer border border-white/10 hover:opacity-95 transition"
+                              />
+                            </div>
+                          )}
+
+                          {/* Document Attachment Card */}
+                          {!msg.isDeleted && msg.fileType === 'document' && msg.fileUrl && (
+                            <a
+                              href={msg.fileUrl}
+                              download={msg.fileName || 'document'}
+                              className="flex items-center gap-2.5 p-2.5 mb-1.5 mr-3 rounded-xl bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
+                            >
+                              <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
+                                <FileText size={16} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-white truncate">
+                                  {msg.fileName || 'Attachment'}
+                                </p>
+                                {msg.fileSize && (
+                                  <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
+                                )}
+                              </div>
+                              <Download size={14} className="text-[#00FF85] shrink-0" />
+                            </a>
+                          )}
+
+                          <div className="flex flex-wrap items-end gap-x-2.5 pr-4">
+                            {msg.isDeleted ? (
+                              <span className="inline-flex items-center gap-1.5 text-[13px] italic text-gray-400">
+                                <Ban size={13} className="shrink-0" />
+                                This message was deleted
+                              </span>
+                            ) : (
+                              msg.text && (
+                                <span className="text-[14px] leading-[1.42] break-words whitespace-pre-wrap">
+                                  {msg.text}
+                                </span>
+                              )
+                            )}
+
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
+                                isMe ? 'text-gray-300/75' : 'text-gray-400/80'
+                              }`}
+                            >
+                              {formatTime(msg.createdAt)}
+                              {isMe && !msg.isDeleted && renderTickIcon(status)}
                             </span>
+                          </div>
+
+                          {/* Reaction Pill Badge */}
+                          {hasReactions && (
+                            <div
+                              onClick={() => {
+                                const myEmoji = currentUserId ? msg.reactions?.[currentUserId] : undefined;
+                                if (myEmoji) onToggleReaction(msg.id, myEmoji);
+                              }}
+                              title="Click to remove your reaction"
+                              className={`absolute -bottom-3 ${
+                                isMe ? 'right-2' : 'left-2'
+                              } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer transition hover:scale-105`}
+                            >
+                              {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
+                                <span key={em}>{em}</span>
+                              ))}
+                              {reactionEntries.length > 1 && (
+                                <span className="text-[10px] text-gray-300 font-semibold">
+                                  {reactionEntries.length}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
 
-                    {/* Hover Quick Actions (Right side for Received messages) */}
-                    {!isMe && !msg.isDeleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenu(null);
-                            if (isReactOpen) {
-                              setReactPicker(null);
-                              return;
-                            }
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const containerTop =
-                              messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
-                            setReactPicker({
-                              id: msg.id,
-                              openDownward: rect.top - containerTop < 65,
-                            });
-                          }}
-                          title="React"
-                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                        >
-                          <Smile size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerReply(msg)}
-                          title="Reply"
-                          className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
-                        >
-                          <Reply size={15} />
-                        </button>
+                        {/* Hover Quick Actions (Right side for Received messages) */}
+                        {!isMe && !msg.isDeleted && (
+                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity duration-150">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenu(null);
+                                if (isReactOpen) {
+                                  setReactPicker(null);
+                                  return;
+                                }
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const containerTop =
+                                  messagesContainerRef.current?.getBoundingClientRect().top ?? 0;
+                                setReactPicker({
+                                  id: msg.id,
+                                  openDownward: rect.top - containerTop < 65,
+                                });
+                              }}
+                              title="React"
+                              className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                            >
+                              <Smile size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => triggerReply(msg)}
+                              title="Reply"
+                              className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition"
+                            >
+                              <Reply size={15} />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  );
+                })}
 
-              {/* Live Animated Typing Bubble */}
-              {isSomeoneTyping && (
-                <div className="sutra-msg-enter flex justify-start mt-3">
-                  <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#101E1A] border border-white/[0.06] flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.3s]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.15s]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce" />
+                {/* Live Animated Typing Bubble */}
+                {isSomeoneTyping && (
+                  <div className="sutra-msg-enter flex justify-start mt-3">
+                    <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[#101E1A] border border-white/[0.06] flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.3s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce [animation-delay:-0.15s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#00FF85] animate-bounce" />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Floating Scroll-to-Bottom Button */}
@@ -1023,7 +1072,7 @@ export default function ChatWindow({
                       setShowAttachMenu(false);
                     }}
                     title="Insert Emoji"
-                    className={`p-2 rounded-full transition-all duration-150 ${
+                    className={`p-2 rounded-full transition-colors ${
                       showEmojiPicker
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1038,7 +1087,7 @@ export default function ChatWindow({
                       setShowEmojiPicker(false);
                     }}
                     title="Attach Photo or Document"
-                    className={`p-2 rounded-full transition-all duration-150 ${
+                    className={`p-2 rounded-full transition-colors ${
                       showAttachMenu
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1053,7 +1102,7 @@ export default function ChatWindow({
                     value={newMessage}
                     onChange={(e) => handleInputChange(e.target.value)}
                     placeholder="Type a message..."
-                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition-all duration-150 min-w-0"
+                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/50 transition-colors min-w-0"
                   />
 
                   <button
