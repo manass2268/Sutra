@@ -1,97 +1,62 @@
 import { useState, useEffect, useCallback } from 'react';
+import {
+  showPwaNotification,
+  enableMobilePushNotifications,
+} from '../lib/notifications';
 
-export function useBrowserAlerts(totalUnreadCount: number) {
-  const [permission, setPermission] = useState<NotificationPermission>(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      return Notification.permission;
-    }
-    return 'denied';
-  });
-
-  useEffect(() => {
-    if (totalUnreadCount > 0) {
-      document.title = `(${totalUnreadCount}) SUTRAA`;
-    } else {
-      document.title = 'SUTRAA';
-    }
-    return () => {
-      document.title = 'SUTRAA';
-    };
-  }, [totalUnreadCount]);
-
-  const requestPermission = useCallback(async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission === 'default') {
-      const result = await Notification.requestPermission();
-      setPermission(result);
-    } else {
-      setPermission(Notification.permission);
-    }
-  }, []);
-
-  const playNotificationSound = useCallback(() => {
-    if (
-      typeof window !== 'undefined' &&
-      localStorage.getItem('sutraa_sound_enabled') === 'false'
-    ) {
-      return;
-    }
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.09);
-
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start();
-      osc.stop(ctx.currentTime + 0.22);
-    } catch {
-      // Ignore autoplay restriction errors before first user click
-    }
-  }, []);
-
-  const triggerIncomingAlert = useCallback(
-    (senderName: string, messageText: string, onClick?: () => void) => {
-      playNotificationSound();
-
-      if (
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        Notification.permission === 'granted' &&
-        document.visibilityState !== 'visible'
-      ) {
-        const notif = new Notification(senderName, {
-          body: messageText,
-          tag: `sutraa-${senderName}`,
-        });
-
-        notif.onclick = () => {
-          window.focus();
-          notif.close();
-          onClick?.();
-        };
-      }
-    },
-    [playNotificationSound]
+export function useBrowserAlerts(unreadCount: number, userId?: string) {
+  const [permission, setPermission] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'denied'
   );
 
-  return {
-    permission,
-    requestPermission,
-    triggerIncomingAlert,
-  };
+  // Sync tab title badge with unread count
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = unreadCount > 0 ? `(${unreadCount}) SUTRAA` : 'SUTRAA';
+  }, [unreadCount]);
+
+  // Auto-sync FCM token if permission is already granted
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined' || !('Notification' in window)) return;
+    setPermission(Notification.permission);
+    if (Notification.permission === 'granted') {
+      enableMobilePushNotifications(userId).catch(() => {});
+    }
+  }, [userId]);
+
+  const requestPermission = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'denied' as NotificationPermission;
+    }
+
+    const perm = userId
+      ? await enableMobilePushNotifications(userId)
+      : await Notification.requestPermission();
+
+    setPermission(perm);
+    if (perm === 'granted') {
+      await showPwaNotification(
+        'SUTRAA Alerts Enabled',
+        'You will now receive real-time message notifications.'
+      );
+    }
+    return perm;
+  }, [userId]);
+
+  const triggerIncomingAlert = useCallback(
+    (title: string, body: string, onClick?: () => void, chatId?: string) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        return;
+      }
+      showPwaNotification(title, body, chatId).catch(() => {});
+      if (onClick && typeof window !== 'undefined') {
+        window.addEventListener('focus', onClick, { once: true });
+      }
+    },
+    []
+  );
+
+  return { permission, requestPermission, triggerIncomingAlert };
 }
