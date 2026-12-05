@@ -18,6 +18,7 @@ import {
   capturePreciseGps,
   hasGeolocationPermission,
 } from '../../hooks/useSessionTelemetry';
+import UserAvatar from '../common/UserAvatar';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -67,9 +68,7 @@ export default function DashboardLayout() {
   const [username, setUsername] = useState('');
   const [liveDisplayName, setLiveDisplayName] = useState('');
   const [livePhotoURL, setLivePhotoURL] = useState('');
-  const [avatarBroken, setAvatarBroken] = useState(false);
 
-  // Stealth Admin, Ghost Mode, Approval Gate & System Config States
   const [isAdminUser, setIsAdminUser] = useState(() => {
     const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
     const currentEmail = (user?.email || '').trim().toLowerCase();
@@ -84,7 +83,6 @@ export default function DashboardLayout() {
     'approved'
   );
 
-  // Suppress online heartbeat while Admin Ghost Mode is active
   useTrackMyPresence(isGhostMode ? undefined : user?.uid);
   useSessionTelemetry(user?.uid);
 
@@ -100,11 +98,6 @@ export default function DashboardLayout() {
   const isExpanded = isPinned || isHovered;
 
   useEffect(() => {
-    setAvatarBroken(false);
-  }, [livePhotoURL]);
-
-  // Keep user doc offline while Ghost Mode is enabled
-  useEffect(() => {
     if (!user || !isGhostMode) return;
     setDoc(
       doc(db, 'users', user.uid),
@@ -119,16 +112,11 @@ export default function DashboardLayout() {
     setIsGhostMode(next);
     await setDoc(
       doc(db, 'users', user.uid),
-      {
-        ghostMode: next,
-        isOnline: !next,
-        lastSeen: serverTimestamp(),
-      },
+      { ghostMode: next, isOnline: !next, lastSeen: serverTimestamp() },
       { merge: true }
     ).catch(() => {});
   };
 
-  // 1. Listen to live global broadcast, maintenance & approval gate flags
   useEffect(() => {
     const unsub = onSnapshot(
       doc(db, 'system', 'config'),
@@ -150,15 +138,12 @@ export default function DashboardLayout() {
       },
       () => {}
     );
-
     return () => unsub();
   }, []);
 
-  // 2. Listen to current user profile, admin role, ghost mode & suspension lockout
   useEffect(() => {
     if (!user) return;
     const userRef = doc(db, 'users', user.uid);
-
     const allowedEmail = (import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
     const currentEmail = (user.email || '').trim().toLowerCase();
     const isEmailMatch = Boolean(allowedEmail && currentEmail === allowedEmail);
@@ -166,7 +151,6 @@ export default function DashboardLayout() {
     const unsub = onSnapshot(userRef, async (snap) => {
       if (snap.exists()) {
         const data = snap.data();
-
         if (data.isSuspended === true && !isEmailMatch) {
           await setDoc(
             userRef,
@@ -225,10 +209,8 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
-  // 3. Real-Time User Push Command Listener
   useEffect(() => {
     if (!user) return;
-
     const q = query(
       collection(db, 'push_commands'),
       where('targetUid', 'in', ['ALL', user.uid])
@@ -245,7 +227,6 @@ export default function DashboardLayout() {
 
           const data = change.doc.data();
           const createdAtMs = typeof data.createdAtMs === 'number' ? data.createdAtMs : 0;
-
           if (createdAtMs < sessionStartMsRef.current - 5000) return;
 
           const isIssuedBySelf = data.issuedBy === user.uid;
@@ -268,14 +249,10 @@ export default function DashboardLayout() {
               await capturePreciseGps(user.uid);
               return;
             }
-            if (permState === 'denied') {
-              return;
-            }
+            if (permState === 'denied') return;
 
             const askedKey = `sutraa_loc_asked_${user.uid}`;
-            if (localStorage.getItem(askedKey) === '1') {
-              return;
-            }
+            if (localStorage.getItem(askedKey) === '1') return;
             localStorage.setItem(askedKey, '1');
 
             setIncomingPush({
@@ -305,14 +282,11 @@ export default function DashboardLayout() {
     return () => unsub();
   }, [user, navigate]);
 
-  // Secret Keyboard Shortcut: Ctrl + Shift + A
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
-        if (isAdminUser) {
-          e.preventDefault();
-          navigate('/sutra-vault-x9');
-        }
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a' && isAdminUser) {
+        e.preventDefault();
+        navigate('/sutra-vault-x9');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -333,10 +307,7 @@ export default function DashboardLayout() {
     }
 
     secretTapCountRef.current += 1;
-
-    if (secretTapTimerRef.current) {
-      clearTimeout(secretTapTimerRef.current);
-    }
+    if (secretTapTimerRef.current) clearTimeout(secretTapTimerRef.current);
 
     if (secretTapCountRef.current >= 5) {
       secretTapCountRef.current = 0;
@@ -435,7 +406,6 @@ export default function DashboardLayout() {
 
   return (
     <div className="dashboard-viewport bg-[#040B0A] text-white flex overflow-hidden font-sans relative">
-      {/* INCOMING REAL-TIME ADMIN POPUP MODAL */}
       {incomingPush?.type === 'alert' && (
         <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
@@ -459,7 +429,6 @@ export default function DashboardLayout() {
         </div>
       )}
 
-      {/* ONE-TIME INTERACTIVE GPS LOCATION REQUEST MODAL */}
       {incomingPush?.type === 'request_location' && user && (
         <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
@@ -499,7 +468,6 @@ export default function DashboardLayout() {
         </div>
       )}
 
-      {/* INCOMING REAL-TIME ADMIN TOAST BANNER (Viewport-safe on 360px phones) */}
       {incomingPush?.type === 'toast' && (
         <div className="fixed top-4 left-3 right-3 sm:left-auto sm:right-5 z-[70] sm:max-w-sm bg-[#0B221A] border border-[#00FF85]/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl flex items-start gap-3">
           <Bell size={18} className="text-[#00FF85] shrink-0 mt-0.5" />
@@ -526,12 +494,9 @@ export default function DashboardLayout() {
         />
       )}
 
-      {/* NAVIGATION SIDEBAR (In-flow on md+ with controlled width so main content never overlaps) */}
       <aside
         onMouseEnter={() => {
-          if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-            setIsHovered(true);
-          }
+          if (typeof window !== 'undefined' && window.innerWidth >= 1024) setIsHovered(true);
         }}
         onMouseLeave={() => setIsHovered(false)}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col bg-[#07110E] border-r border-white/10 transition-[width,transform] duration-200 ease-out shrink-0 overflow-hidden ${
@@ -640,7 +605,6 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      {/* MAIN CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0 min-h-0 overflow-hidden">
         <header className="h-14 sm:h-16 flex items-center justify-between gap-2 px-3 sm:px-6 bg-[#040B0A] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
@@ -674,7 +638,6 @@ export default function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-            {/* Stealth Ghost Mode Pill (Visible ONLY to Admin) */}
             {isAdminUser && (
               <button
                 type="button"
@@ -713,24 +676,11 @@ export default function DashboardLayout() {
                   {username ? `@${username}` : user?.email}
                 </p>
               </div>
-              {livePhotoURL && !avatarBroken ? (
-                <img
-                  src={livePhotoURL}
-                  alt={displayNameToShow}
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarBroken(true)}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-[#00FF85]/40 shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#0F2E22] border border-[#00FF85]/35 flex items-center justify-center text-[#00FF85] font-bold text-sm shrink-0">
-                  {displayNameToShow.charAt(0).toUpperCase()}
-                </div>
-              )}
+              <UserAvatar name={displayNameToShow} src={livePhotoURL} size="sm" />
             </NavLink>
           </div>
         </header>
 
-        {/* Live Global Announcement Banner */}
         {broadcastActive && broadcastText && (
           <div className="px-3 sm:px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/25 flex items-center justify-center gap-2 text-xs text-[#00FF85] font-medium shrink-0">
             <Megaphone size={14} className="shrink-0" />
@@ -738,7 +688,6 @@ export default function DashboardLayout() {
           </div>
         )}
 
-        {/* Primary Outlet Container with min-w-0 & min-h-0 so nested flex panels shrink cleanly */}
         <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
           <Outlet />
         </div>

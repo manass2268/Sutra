@@ -1,61 +1,86 @@
+import { useState } from 'react';
 import {
-  Users,
-  UserPlus,
-  Phone,
-  Video,
-  MoreVertical,
+  X,
   Image as ImageIcon,
   Pin,
+  Star,
   FileText,
-  Settings,
   ChevronRight,
-  Search,
-  X,
+  Download,
+  Trash2,
 } from 'lucide-react';
-import { type ChatRoom, type UserPresenceInfo, slimScrollbar } from '../../types/chat';
+import {
+  type ChatRoom,
+  type Message,
+  type UserPresenceInfo,
+  slimScrollbar,
+} from '../../types/chat';
+import { getOtherUid, getChatName, getChatAvatar } from '../../utils/chatHelpers';
+import { clearChatHistory } from '../../services/chatService';
+import UserAvatar from '../common/UserAvatar';
+import { ImageLightbox } from './MessageModals';
 
 interface ChatInfoPanelProps {
   activeChat: ChatRoom;
+  messages?: Message[];
   currentUserId?: string;
   presenceMap: Record<string, UserPresenceInfo>;
   onClose: () => void;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 export default function ChatInfoPanel({
   activeChat,
+  messages = [],
   currentUserId,
   presenceMap,
   onClose,
+  onJumpToMessage,
 }: ChatInfoPanelProps) {
-  const otherUid = !activeChat.isGroup
-    ? activeChat.participants.find((id) => id !== currentUserId)
-    : undefined;
+  const [expandedSection, setExpandedSection] = useState<
+    'media' | 'pinned' | 'starred' | 'docs' | null
+  >(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [isClearing, setIsClearing] = useState(false);
 
-  const getChatName = () => {
-    if (activeChat.isGroup) return activeChat.name || 'Unnamed Group';
-    return (otherUid && activeChat.participantDetails?.[otherUid]?.displayName) || 'Direct Chat';
-  };
-
-  const getChatAvatar = () => {
-    if (activeChat.isGroup) return null;
-    return (otherUid && activeChat.participantDetails?.[otherUid]?.photoURL) || null;
-  };
-
+  const name = getChatName(activeChat, currentUserId);
+  const avatar = getChatAvatar(activeChat, currentUserId);
+  const otherUid = getOtherUid(activeChat, currentUserId);
   const otherPresence = otherUid ? presenceMap[otherUid] : undefined;
+
+  const sharedImages = messages.filter((m) => !m.isDeleted && m.fileType === 'image' && m.fileUrl);
+  const sharedDocs = messages.filter((m) => !m.isDeleted && m.fileType === 'document' && m.fileUrl);
+  const pinnedMessages = messages.filter((m) => !m.isDeleted && m.pinned);
+  const starredMessages = messages.filter(
+    (m) => !m.isDeleted && Boolean(currentUserId && m.starredBy?.[currentUserId])
+  );
+
+  const handleClearChat = async () => {
+    if (isClearing) return;
+    setIsClearing(true);
+    try {
+      await clearChatHistory(activeChat.id);
+      setExpandedSection(null);
+    } finally {
+      setIsClearing(false);
+    }
+  };
 
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 bg-black/60 z-30 xl:hidden" />
+      <ImageLightbox imageUrl={previewImageUrl} onClose={() => setPreviewImageUrl(null)} />
+
       <aside
-        className={`fixed xl:static inset-y-0 right-0 z-40 w-[290px] bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto shrink-0 shadow-2xl xl:shadow-none ${slimScrollbar}`}
+        className={`w-[min(88vw,300px)] xl:w-[300px] h-full min-h-0 bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto overflow-x-hidden shrink-0 ${slimScrollbar}`}
       >
-        <div className="h-[60px] px-4 border-b border-white/10 flex items-center justify-between shrink-0">
-          <span className="text-sm font-semibold text-gray-200">
+        <div className="h-[60px] sm:h-[64px] px-4 border-b border-white/10 flex items-center justify-between shrink-0">
+          <span className="text-sm font-semibold text-gray-200 truncate">
             {activeChat.isGroup ? 'Group info' : 'Contact info'}
           </span>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white"
+            className="p-1.5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white shrink-0"
           >
             <X size={18} />
           </button>
@@ -63,121 +88,211 @@ export default function ChatInfoPanel({
 
         {/* Profile Summary */}
         <div className="px-6 py-6 flex flex-col items-center text-center border-b border-white/10">
-          {activeChat.isGroup ? (
-            <div className="w-20 h-20 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85] mb-3">
-              <Users size={32} />
-            </div>
-          ) : getChatAvatar() ? (
-            <img
-              src={getChatAvatar()!}
-              alt=""
-              className="w-20 h-20 rounded-full object-cover mb-3"
-            />
-          ) : (
-            <div className="w-20 h-20 rounded-full bg-[#0F2E22] border border-[#00FF85]/30 text-[#00FF85] flex items-center justify-center text-2xl font-bold mb-3">
-              {getChatName().charAt(0).toUpperCase()}
+          <UserAvatar
+            name={name}
+            src={avatar}
+            isGroup={activeChat.isGroup}
+            isOnline={Boolean(otherPresence?.isOnline)}
+            size="lg"
+          />
+          <h3 className="text-base font-bold text-white mt-3 max-w-full truncate">{name}</h3>
+          <p className="text-xs text-[#00FF85]/85 mt-0.5 truncate max-w-full">
+            {activeChat.isGroup
+              ? `${activeChat.participants.length} members`
+              : otherPresence?.isOnline
+              ? 'Online'
+              : otherPresence?.statusText || 'Offline'}
+          </p>
+        </div>
+
+        {/* Collapsible Sections */}
+        <div className="p-3 space-y-1 border-b border-white/10">
+          {/* Media */}
+          <button
+            type="button"
+            onClick={() => setExpandedSection((p) => (p === 'media' ? null : 'media'))}
+            className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <ImageIcon size={16} className="text-[#00FF85]/80 shrink-0" />
+              <span className="truncate">Media & photos</span>
+            </span>
+            <span className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
+              <span>{sharedImages.length}</span>
+              <ChevronRight
+                size={15}
+                className={`transition-transform ${expandedSection === 'media' ? 'rotate-90 text-[#00FF85]' : ''}`}
+              />
+            </span>
+          </button>
+          {expandedSection === 'media' && (
+            <div className="px-2.5 pb-2">
+              {sharedImages.length === 0 ? (
+                <p className="text-xs text-gray-500 py-1.5">No photos shared yet.</p>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {sharedImages.map((img) => (
+                    <img
+                      key={img.id}
+                      src={img.fileUrl}
+                      alt={img.fileName || 'Media'}
+                      onClick={() => setPreviewImageUrl(img.fileUrl!)}
+                      className="aspect-square rounded-lg object-cover cursor-pointer border border-white/10 hover:border-[#00FF85]"
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
-          <h3 className="text-base font-bold text-white">{getChatName()}</h3>
-          <p
-            className={`text-xs mt-0.5 ${activeChat.isGroup
-                ? 'text-gray-400'
-                : otherPresence?.isOnline
-                  ? 'text-[#00FF85] font-medium'
-                  : 'text-gray-400'
-              }`}
+          {/* Pinned */}
+          <button
+            type="button"
+            onClick={() => setExpandedSection((p) => (p === 'pinned' ? null : 'pinned'))}
+            className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
           >
-            {activeChat.isGroup
-              ? `${activeChat.participants.length} members`
-              : otherPresence?.statusText || 'last seen recently'}
-          </p>
+            <span className="flex items-center gap-3 min-w-0">
+              <Pin size={16} className="text-[#00FF85]/80 shrink-0" />
+              <span className="truncate">Pinned messages</span>
+            </span>
+            <span className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
+              <span>{pinnedMessages.length}</span>
+              <ChevronRight
+                size={15}
+                className={`transition-transform ${expandedSection === 'pinned' ? 'rotate-90 text-[#00FF85]' : ''}`}
+              />
+            </span>
+          </button>
+          {expandedSection === 'pinned' && (
+            <div className="px-2.5 pb-2 space-y-1.5">
+              {pinnedMessages.length === 0 ? (
+                <p className="text-xs text-gray-500 py-1.5">No pinned messages.</p>
+              ) : (
+                pinnedMessages.map((pm) => (
+                  <button
+                    key={pm.id}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onJumpToMessage?.(pm.id);
+                    }}
+                    className="w-full text-left p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200 truncate"
+                  >
+                    📌 {pm.text || pm.fileName || 'Attachment'}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
 
-          <div className="grid grid-cols-4 gap-2 w-full mt-5">
-            {[
-              { icon: UserPlus, label: 'Add' },
-              { icon: Phone, label: 'Call' },
-              { icon: Video, label: 'Video' },
-              { icon: MoreVertical, label: 'More' },
-            ].map((item) => (
-              <button
-                key={item.label}
-                className="flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-[#0C1B17] hover:bg-[#00FF85]/10 hover:text-[#00FF85] transition text-gray-300"
-              >
-                <item.icon size={16} />
-                <span className="text-[10px] text-gray-400">{item.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+          {/* Starred */}
+          <button
+            type="button"
+            onClick={() => setExpandedSection((p) => (p === 'starred' ? null : 'starred'))}
+            className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <Star size={16} className="text-amber-400/90 shrink-0" />
+              <span className="truncate">Starred messages</span>
+            </span>
+            <span className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
+              <span>{starredMessages.length}</span>
+              <ChevronRight
+                size={15}
+                className={`transition-transform ${expandedSection === 'starred' ? 'rotate-90 text-[#00FF85]' : ''}`}
+              />
+            </span>
+          </button>
+          {expandedSection === 'starred' && (
+            <div className="px-2.5 pb-2 space-y-1.5">
+              {starredMessages.length === 0 ? (
+                <p className="text-xs text-gray-500 py-1.5">No starred messages.</p>
+              ) : (
+                starredMessages.map((sm) => (
+                  <button
+                    key={sm.id}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onJumpToMessage?.(sm.id);
+                    }}
+                    className="w-full text-left p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200 truncate"
+                  >
+                    ⭐ {sm.text || sm.fileName || 'Attachment'}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
 
-        {/* Info Links */}
-        <div className="p-3 space-y-1 border-b border-white/10">
-          {[
-            { icon: ImageIcon, label: 'Media, files & links', count: '0' },
-            { icon: Pin, label: 'Pinned messages', count: '0' },
-            { icon: FileText, label: 'Shared documents', count: '0' },
-            {
-              icon: Settings,
-              label: activeChat.isGroup ? 'Group settings' : 'Chat settings',
-              count: '',
-            },
-          ].map((row) => (
-            <button
-              key={row.label}
-              className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
-            >
-              <div className="flex items-center gap-3">
-                <row.icon size={16} className="text-[#00FF85]/80" />
-                <span>{row.label}</span>
-              </div>
-              <div className="flex items-center gap-1 text-xs text-gray-500">
-                {row.count && <span>{row.count}</span>}
-                <ChevronRight size={15} />
-              </div>
-            </button>
-          ))}
+          {/* Documents */}
+          <button
+            type="button"
+            onClick={() => setExpandedSection((p) => (p === 'docs' ? null : 'docs'))}
+            className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <FileText size={16} className="text-[#00FF85]/80 shrink-0" />
+              <span className="truncate">Shared documents</span>
+            </span>
+            <span className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
+              <span>{sharedDocs.length}</span>
+              <ChevronRight
+                size={15}
+                className={`transition-transform ${expandedSection === 'docs' ? 'rotate-90 text-[#00FF85]' : ''}`}
+              />
+            </span>
+          </button>
+          {expandedSection === 'docs' && (
+            <div className="px-2.5 pb-2 space-y-1.5">
+              {sharedDocs.length === 0 ? (
+                <p className="text-xs text-gray-500 py-1.5">No documents shared yet.</p>
+              ) : (
+                sharedDocs.map((docItem) => (
+                  <a
+                    key={docItem.id}
+                    href={docItem.fileUrl}
+                    download={docItem.fileName || 'document'}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200 min-w-0"
+                  >
+                    <span className="truncate">{docItem.fileName || 'Document'}</span>
+                    <Download size={13} className="text-[#00FF85] shrink-0" />
+                  </a>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         {/* Members List */}
-        <div className="p-4">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-              Members ({activeChat.participants.length})
-            </span>
-            <Search size={14} className="text-gray-500" />
-          </div>
-
+        <div className="p-4 flex-1">
+          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider block mb-3">
+            Members ({activeChat.participants.length})
+          </span>
           <div className="space-y-3">
             {activeChat.participants.map((uid) => {
               const detail = activeChat.participantDetails?.[uid];
               const isYou = uid === currentUserId;
               const isAdmin = uid === activeChat.createdBy;
-              const memberOnline = isYou || Boolean(presenceMap[uid]?.isOnline);
+              const memberOnline = Boolean(presenceMap[uid]?.isOnline);
 
               return (
-                <div key={uid} className="flex items-center justify-between">
+                <div key={uid} className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative shrink-0">
-                      <div className="w-8 h-8 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center text-xs font-bold">
-                        {(detail?.displayName || 'U').charAt(0).toUpperCase()}
-                      </div>
-                      {memberOnline && (
-                        <span className="absolute bottom-0 right-0 w-2 h-2 bg-[#00FF85] border border-[#07110E] rounded-full" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm text-gray-200 truncate">
-                        {detail?.displayName || 'User'} {isYou && '(You)'}
-                      </p>
-                      {detail?.username && (
-                        <p className="text-[11px] text-gray-500 truncate">@{detail.username}</p>
-                      )}
-                    </div>
+                    <UserAvatar
+                      name={detail?.displayName || 'User'}
+                      src={detail?.photoURL}
+                      isOnline={memberOnline}
+                      size="sm"
+                    />
+                    <span className="text-sm text-gray-200 truncate">
+                      {detail?.displayName || 'User'} {isYou && '(You)'}
+                    </span>
                   </div>
                   <span
-                    className={`text-[11px] shrink-0 ${isAdmin ? 'text-[#00FF85] font-medium' : 'text-gray-500'
-                      }`}
+                    className={`text-[11px] shrink-0 ${
+                      isAdmin ? 'text-[#00FF85] font-medium' : 'text-gray-500'
+                    }`}
                   >
                     {isAdmin ? 'Admin' : 'Member'}
                   </span>
@@ -185,6 +300,19 @@ export default function ChatInfoPanel({
               );
             })}
           </div>
+        </div>
+
+        {/* Clear Chat Footer */}
+        <div className="p-3 border-t border-white/10 shrink-0">
+          <button
+            type="button"
+            disabled={isClearing}
+            onClick={handleClearChat}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-xs font-semibold text-red-400 disabled:opacity-50 transition"
+          >
+            <Trash2 size={14} />
+            <span>{isClearing ? 'Clearing...' : 'Clear Chat History'}</span>
+          </button>
         </div>
       </aside>
     </>
