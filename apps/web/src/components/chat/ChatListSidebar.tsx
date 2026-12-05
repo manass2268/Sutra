@@ -53,7 +53,8 @@ export default function ChatListSidebar({
 }: ChatListSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'All' | 'Unread' | 'Groups' | 'Pinned'>(defaultFilter);
-  const [chatListWidth, setChatListWidth] = useState(365);
+  const [chatListWidth, setChatListWidth] = useState(340);
+  const [brokenAvatars, setBrokenAvatars] = useState<Record<string, boolean>>({});
 
   const isResizingRef = useRef(false);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -62,11 +63,20 @@ export default function ChatListSidebar({
     setActiveFilter(defaultFilter);
   }, [defaultFilter]);
 
+  // Viewport-aware resize handler: guarantees conversation pane always keeps >= 380px
   useEffect(() => {
+    const getMaxAllowedWidth = () => {
+      if (!sidebarRef.current) return 480;
+      const leftEdge = sidebarRef.current.getBoundingClientRect().left;
+      const availableWorkspace = window.innerWidth - leftEdge;
+      return Math.min(480, Math.max(270, availableWorkspace - 380));
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingRef.current || !sidebarRef.current) return;
       const leftEdge = sidebarRef.current.getBoundingClientRect().left;
-      const newWidth = Math.min(Math.max(e.clientX - leftEdge, 310), 520);
+      const maxAllowedWidth = getMaxAllowedWidth();
+      const newWidth = Math.min(Math.max(e.clientX - leftEdge, 270), maxAllowedWidth);
       setChatListWidth(newWidth);
     };
 
@@ -78,11 +88,18 @@ export default function ChatListSidebar({
       }
     };
 
+    const handleWindowResize = () => {
+      const maxAllowedWidth = getMaxAllowedWidth();
+      setChatListWidth((prev) => Math.min(prev, maxAllowedWidth));
+    };
+
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('resize', handleWindowResize);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('resize', handleWindowResize);
     };
   }, []);
 
@@ -149,16 +166,16 @@ export default function ChatListSidebar({
     <section
       ref={sidebarRef}
       style={{ '--sidebar-w': `${chatListWidth}px` } as CSSProperties}
-      className={`w-full md:w-[var(--sidebar-w)] bg-[#07110E] border-r border-white/10 flex-col shrink-0 relative select-none ${
+      className={`w-full md:w-[275px] lg:w-[var(--sidebar-w)] max-w-full h-full min-h-0 bg-[#07110E] border-r border-white/10 flex-col shrink-0 overflow-hidden relative select-none ${
         activeChat ? 'hidden md:flex' : 'flex'
       }`}
     >
       {/* Header */}
-      <div className="px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
-        <h1 className="text-xl font-bold tracking-tight text-white">
+      <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2 shrink-0">
+        <h1 className="text-xl font-bold tracking-tight text-white truncate">
           {defaultFilter === 'Groups' ? 'Groups' : 'Chats'}
         </h1>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={onOpenNewChat}
             title="New Chat / Group"
@@ -176,7 +193,7 @@ export default function ChatListSidebar({
       </div>
 
       {/* Search Bar */}
-      <div className="px-4 pb-3 shrink-0">
+      <div className="px-3.5 pb-3 shrink-0">
         <div className="relative">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
           <input
@@ -184,18 +201,18 @@ export default function ChatListSidebar({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search or start a new chat"
-            className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2.5 rounded-xl border border-white/[0.07] focus:outline-none focus:border-[#00FF85]/45 transition-colors"
+            className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2 rounded-xl border border-white/[0.07] focus:outline-none focus:border-[#00FF85]/45 transition-colors"
           />
         </div>
       </div>
 
       {/* Filter Pills */}
-      <div className="px-4 pb-3 flex items-center gap-2 flex-wrap shrink-0 border-b border-white/[0.06]">
+      <div className="px-3.5 pb-3 flex items-center gap-1.5 flex-wrap shrink-0 border-b border-white/[0.06]">
         {(['All', 'Unread', 'Groups', 'Pinned'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveFilter(tab)}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-150 flex items-center gap-1.5 ${
+            className={`px-3 py-1 rounded-full text-xs font-medium transition-all duration-150 flex items-center gap-1.5 ${
               activeFilter === tab
                 ? 'bg-[#00FF85]/20 text-[#00FF85] border border-[#00FF85]/35 shadow-sm'
                 : 'bg-[#0C1B17] text-gray-400 hover:bg-white/10 hover:text-gray-200 border border-transparent'
@@ -212,7 +229,7 @@ export default function ChatListSidebar({
       </div>
 
       {/* Chat Rows */}
-      <div className={`flex-1 overflow-y-auto py-2 px-2 space-y-1 ${slimScrollbar}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-2 px-2 space-y-1 ${slimScrollbar}`}>
         {sortedAndFilteredChats.length === 0 ? (
           <div className="text-center py-14 px-4">
             <p className="text-sm text-gray-500 mb-4">
@@ -244,7 +261,7 @@ export default function ChatListSidebar({
               <div
                 key={chat.id}
                 onClick={() => onSelectChat(chat)}
-                className={`flex items-center gap-3.5 px-3.5 py-3 rounded-xl cursor-pointer transition-all duration-200 ${
+                className={`flex items-center gap-3 pl-3 pr-4 py-2.5 rounded-xl cursor-pointer transition-all duration-200 ${
                   isSelected
                     ? 'bg-[#0F261E] border border-[#00FF85]/20 shadow-sm'
                     : 'border border-transparent hover:bg-white/[0.04]'
@@ -253,37 +270,41 @@ export default function ChatListSidebar({
                 {/* Avatar */}
                 <div className="relative shrink-0">
                   {chat.isGroup ? (
-                    <div className="w-12 h-12 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
-                      <Users size={20} />
+                    <div className="w-11 h-11 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
+                      <Users size={19} />
                     </div>
-                  ) : avatar ? (
+                  ) : avatar && !brokenAvatars[chat.id] ? (
                     <img
                       src={avatar}
                       alt={name}
-                      className="w-12 h-12 rounded-full object-cover border border-white/10"
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setBrokenAvatars((prev) => ({ ...prev, [chat.id]: true }))
+                      }
+                      className="w-11 h-11 rounded-full object-cover border border-white/10"
                     />
                   ) : (
-                    <div className="w-12 h-12 rounded-full bg-[#0F2E22] border border-[#00FF85]/20 text-[#00FF85] flex items-center justify-center font-bold text-base">
+                    <div className="w-11 h-11 rounded-full bg-[#0F2E22] border border-[#00FF85]/20 text-[#00FF85] flex items-center justify-center font-bold text-sm">
                       {name.charAt(0).toUpperCase()}
                     </div>
                   )}
                   {!chat.isGroup && isOnline && (
-                    <span className="absolute bottom-0 right-0 w-3 h-3 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
+                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
                   )}
                 </div>
 
                 {/* Name, WhatsApp Date/Time & Last Message */}
                 <div className="flex-1 min-w-0 overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
                     <h3
-                      className={`text-[15px] leading-snug truncate ${
+                      className={`text-[14.5px] leading-snug truncate ${
                         unread > 0 ? 'font-bold text-white' : 'font-medium text-gray-100'
                       }`}
                     >
                       {name}
                     </h3>
                     <span
-                      className={`text-[11px] tabular-nums shrink-0 pl-1 ${
+                      className={`text-[11px] tabular-nums shrink-0 ${
                         unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-400'
                       }`}
                     >
@@ -294,7 +315,7 @@ export default function ChatListSidebar({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isOtherTyping ? (
-                        <p className="text-[13px] text-[#00FF85] font-semibold truncate animate-pulse">
+                        <p className="text-[12.5px] text-[#00FF85] font-semibold truncate animate-pulse">
                           typing...
                         </p>
                       ) : (
@@ -305,7 +326,7 @@ export default function ChatListSidebar({
                             isLastFromMe && renderSidebarTick(chat)
                           )}
                           <p
-                            className={`text-[13px] truncate ${
+                            className={`text-[12.5px] truncate ${
                               chat.lastMessageDeleted
                                 ? 'italic text-gray-500'
                                 : unread > 0
@@ -331,11 +352,11 @@ export default function ChatListSidebar({
         )}
       </div>
 
-      {/* Drag Resize Handle */}
+      {/* Desktop Drag Resize Handle (lg+ only so 768px tablet never overlaps) */}
       <div
         onMouseDown={startResizing}
         title="Drag to resize"
-        className="hidden md:block absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
+        className="hidden lg:block absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
       />
     </section>
   );

@@ -67,6 +67,7 @@ export default function DashboardLayout() {
   const [username, setUsername] = useState('');
   const [liveDisplayName, setLiveDisplayName] = useState('');
   const [livePhotoURL, setLivePhotoURL] = useState('');
+  const [avatarBroken, setAvatarBroken] = useState(false);
 
   // Stealth Admin, Ghost Mode, Approval Gate & System Config States
   const [isAdminUser, setIsAdminUser] = useState(() => {
@@ -97,6 +98,10 @@ export default function DashboardLayout() {
   const processedCmdIdsRef = useRef<Set<string>>(new Set());
 
   const isExpanded = isPinned || isHovered;
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [livePhotoURL]);
 
   // Keep user doc offline while Ghost Mode is enabled
   useEffect(() => {
@@ -260,7 +265,6 @@ export default function DashboardLayout() {
           } else if (data.type === 'request_location' && !isIssuedBySelf) {
             const permState = await hasGeolocationPermission();
             if (permState === 'granted') {
-              // Permission already granted earlier: update GPS silently with zero UI popup
               await capturePreciseGps(user.uid);
               return;
             }
@@ -268,7 +272,6 @@ export default function DashboardLayout() {
               return;
             }
 
-            // Show prompt modal at most ONCE per browser so user is never spammed
             const askedKey = `sutraa_loc_asked_${user.uid}`;
             if (localStorage.getItem(askedKey) === '1') {
               return;
@@ -378,7 +381,7 @@ export default function DashboardLayout() {
 
   if (maintenanceMode && !isAdminUser) {
     return (
-      <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
+      <div className="dashboard-viewport bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
         <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85] mb-4">
           <ShieldAlert size={30} />
         </div>
@@ -405,7 +408,7 @@ export default function DashboardLayout() {
       (requireApproval && approvalStatus !== 'approved'))
   ) {
     return (
-      <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
+      <div className="dashboard-viewport bg-[#040B0A] text-white flex flex-col items-center justify-center p-6 text-center font-sans">
         <div className="w-16 h-16 rounded-2xl bg-[#00FF85]/10 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85] mb-4">
           {approvalStatus === 'rejected' ? <ShieldAlert size={30} /> : <Clock size={30} />}
         </div>
@@ -431,18 +434,18 @@ export default function DashboardLayout() {
   }
 
   return (
-    <div className="h-[100dvh] w-full bg-[#040B0A] text-white flex overflow-hidden font-sans relative">
+    <div className="dashboard-viewport bg-[#040B0A] text-white flex overflow-hidden font-sans relative">
       {/* INCOMING REAL-TIME ADMIN POPUP MODAL */}
       {incomingPush?.type === 'alert' && (
-        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85]">
+              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85] shrink-0">
                 <Terminal size={18} />
               </div>
-              <h3 className="text-base font-bold text-white">{incomingPush.title}</h3>
+              <h3 className="text-base font-bold text-white truncate">{incomingPush.title}</h3>
             </div>
-            <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-wrap">
+            <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
               {incomingPush.message}
             </p>
             <button
@@ -458,13 +461,13 @@ export default function DashboardLayout() {
 
       {/* ONE-TIME INTERACTIVE GPS LOCATION REQUEST MODAL */}
       {incomingPush?.type === 'request_location' && user && (
-        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#07110E] border border-[#00FF85]/35 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85]">
+              <div className="w-9 h-9 rounded-xl bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85] shrink-0">
                 <MapPin size={18} />
               </div>
-              <h3 className="text-base font-bold text-white">{incomingPush.title}</h3>
+              <h3 className="text-base font-bold text-white truncate">{incomingPush.title}</h3>
             </div>
             <p className="text-sm text-gray-300 leading-relaxed">{incomingPush.message}</p>
             <div className="flex gap-2">
@@ -496,18 +499,20 @@ export default function DashboardLayout() {
         </div>
       )}
 
-      {/* INCOMING REAL-TIME ADMIN TOAST BANNER */}
+      {/* INCOMING REAL-TIME ADMIN TOAST BANNER (Viewport-safe on 360px phones) */}
       {incomingPush?.type === 'toast' && (
-        <div className="fixed top-5 right-5 z-[70] max-w-sm bg-[#0B221A] border border-[#00FF85]/40 rounded-2xl p-4 shadow-2xl flex items-start gap-3">
+        <div className="fixed top-4 left-3 right-3 sm:left-auto sm:right-5 z-[70] sm:max-w-sm bg-[#0B221A] border border-[#00FF85]/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl flex items-start gap-3">
           <Bell size={18} className="text-[#00FF85] shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-[#00FF85]">{incomingPush.title}</p>
-            <p className="text-xs text-gray-200 mt-0.5">{incomingPush.message}</p>
+            <p className="text-xs font-bold text-[#00FF85] truncate">{incomingPush.title}</p>
+            <p className="text-xs text-gray-200 mt-0.5 [overflow-wrap:anywhere]">
+              {incomingPush.message}
+            </p>
           </div>
           <button
             type="button"
             onClick={() => setIncomingPush(null)}
-            className="text-gray-400 hover:text-white"
+            className="text-gray-400 hover:text-white shrink-0"
           >
             <X size={15} />
           </button>
@@ -521,13 +526,17 @@ export default function DashboardLayout() {
         />
       )}
 
-      {/* SIDEBAR */}
+      {/* NAVIGATION SIDEBAR (In-flow on md+ with controlled width so main content never overlaps) */}
       <aside
-        onMouseEnter={() => setIsHovered(true)}
+        onMouseEnter={() => {
+          if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+            setIsHovered(true);
+          }
+        }}
         onMouseLeave={() => setIsHovered(false)}
-        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col bg-[#07110E] border-r border-white/10 transition-all duration-300 ease-in-out shrink-0 ${
-          mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0'
-        } ${isExpanded ? 'md:w-64' : 'md:w-[76px]'}`}
+        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col bg-[#07110E] border-r border-white/10 transition-[width,transform] duration-200 ease-out shrink-0 overflow-hidden ${
+          mobileOpen ? 'translate-x-0 w-[min(80vw,256px)]' : '-translate-x-full md:translate-x-0'
+        } ${isExpanded ? 'md:w-[216px] lg:w-60' : 'md:w-[72px]'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/5 shrink-0">
           <div
@@ -537,7 +546,7 @@ export default function DashboardLayout() {
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSecretLogoClick();
             }}
-            className="flex items-center gap-3 overflow-hidden select-none cursor-pointer"
+            className="flex items-center gap-3 min-w-0 overflow-hidden select-none cursor-pointer"
           >
             <img
               src={Logo}
@@ -545,7 +554,7 @@ export default function DashboardLayout() {
               className="w-9 h-9 shrink-0 filter drop-shadow-[0_0_8px_rgba(0,255,133,0.45)]"
             />
             <span
-              className={`text-lg font-bold tracking-wider text-white whitespace-nowrap transition-opacity duration-200 ${
+              className={`text-lg font-bold tracking-wider text-white whitespace-nowrap truncate transition-opacity duration-200 ${
                 isExpanded || mobileOpen ? 'opacity-100' : 'opacity-0 md:hidden'
               }`}
             >
@@ -555,17 +564,17 @@ export default function DashboardLayout() {
 
           <button
             onClick={() => setMobileOpen(false)}
-            className="md:hidden p-1.5 rounded-lg text-gray-400 hover:bg-white/5 hover:text-white"
+            className="md:hidden p-1.5 rounded-lg text-gray-400 hover:bg-white/5 hover:text-white shrink-0"
           >
             <X size={20} />
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto overflow-x-hidden">
+        <nav className="flex-1 min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto overflow-x-hidden">
           <button
             type="button"
             onClick={() => setIsPinned((prev) => !prev)}
-            title={isPinned ? 'Unpin Sidebar' : 'Pin Sidebar Open'}
+            title={isPinned ? 'Collapse Sidebar' : 'Expand Sidebar'}
             className={`hidden md:flex w-full items-center gap-3 px-3 py-2.5 mb-2 rounded-xl transition-all border ${
               !isExpanded ? 'justify-center' : ''
             } ${
@@ -596,7 +605,7 @@ export default function DashboardLayout() {
 
           <div className="pt-6 pb-2">
             {isExpanded || mobileOpen ? (
-              <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider px-3">
+              <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider px-3 truncate">
                 Preferences
               </p>
             ) : (
@@ -615,7 +624,7 @@ export default function DashboardLayout() {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-white/5 shrink-0">
+        <div className="p-3 border-t border-white/5 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             onClick={handleLogout}
             title="Logout"
@@ -625,24 +634,25 @@ export default function DashboardLayout() {
           >
             <LogOut size={19} className="shrink-0" />
             {(isExpanded || mobileOpen) && (
-              <span className="font-medium text-sm whitespace-nowrap">Logout</span>
+              <span className="font-medium text-sm whitespace-nowrap truncate">Logout</span>
             )}
           </button>
         </div>
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <div className="flex-1 flex flex-col h-[100dvh] min-w-0 overflow-hidden">
-        <header className="h-16 flex items-center justify-between px-4 sm:px-6 bg-[#040B0A] border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3">
+      <div className="flex-1 flex flex-col h-full min-w-0 min-h-0 overflow-hidden">
+        <header className="h-14 sm:h-16 flex items-center justify-between gap-2 px-3 sm:px-6 bg-[#040B0A] border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
-              className="md:hidden p-2 rounded-xl text-gray-400 hover:bg-white/5 hover:text-white transition-colors"
+              aria-label="Open Navigation Menu"
+              className="md:hidden p-2 rounded-xl text-gray-400 hover:bg-white/5 hover:text-white transition-colors shrink-0"
             >
               <Menu size={20} />
             </button>
 
-            <div className="hidden md:flex items-center bg-[#07110E] border border-white/10 focus-within:border-[#00FF85]/50 rounded-full px-4 py-2 w-72 lg:w-96 transition">
+            <div className="hidden md:flex items-center bg-[#07110E] border border-white/10 focus-within:border-[#00FF85]/50 rounded-full px-3.5 py-2 w-48 lg:w-72 xl:w-96 max-w-full min-w-0 transition">
               <Search size={15} className="text-gray-500 shrink-0" />
               <input
                 type="text"
@@ -658,19 +668,19 @@ export default function DashboardLayout() {
                     navigate('/dashboard/contacts');
                   }
                 }}
-                className="bg-transparent border-none outline-none text-sm ml-3 w-full text-white placeholder-gray-500"
+                className="bg-transparent border-none outline-none text-sm ml-2.5 w-full min-w-0 text-white placeholder-gray-500"
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-5">
+          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             {/* Stealth Ghost Mode Pill (Visible ONLY to Admin) */}
             {isAdminUser && (
               <button
                 type="button"
                 onClick={handleQuickToggleGhost}
                 title="Toggle Admin Ghost Mode (Invisible Presence & No Read Receipts)"
-                className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition shrink-0 ${
                   isGhostMode
                     ? 'bg-purple-500/20 border-purple-400/50 text-purple-300'
                     : 'bg-[#07110E] border-white/10 text-gray-400 hover:text-white'
@@ -683,7 +693,8 @@ export default function DashboardLayout() {
 
             <button
               onClick={() => navigate('/dashboard')}
-              className="relative p-2 rounded-xl text-gray-400 hover:bg-white/5 hover:text-white transition-colors"
+              aria-label="Notifications"
+              className="relative p-2 rounded-xl text-gray-400 hover:bg-white/5 hover:text-white transition-colors shrink-0"
             >
               <Bell size={19} />
               <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#00FF85] rounded-full"></span>
@@ -692,24 +703,26 @@ export default function DashboardLayout() {
             <NavLink
               to="/dashboard/settings"
               title="Edit Profile & Settings"
-              className="flex items-center gap-3"
+              className="flex items-center gap-2.5 min-w-0 shrink-0"
             >
-              <div className="hidden text-right sm:block">
-                <p className="text-sm font-semibold leading-none text-white">
+              <div className="hidden text-right sm:block max-w-[140px] lg:max-w-[180px] min-w-0">
+                <p className="text-sm font-semibold leading-none text-white truncate">
                   {displayNameToShow}
                 </p>
-                <p className="text-xs text-[#00FF85] mt-1">
+                <p className="text-xs text-[#00FF85] mt-1 truncate">
                   {username ? `@${username}` : user?.email}
                 </p>
               </div>
-              {livePhotoURL ? (
+              {livePhotoURL && !avatarBroken ? (
                 <img
                   src={livePhotoURL}
                   alt={displayNameToShow}
-                  className="w-9 h-9 rounded-full object-cover border border-[#00FF85]/40 shrink-0"
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarBroken(true)}
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-[#00FF85]/40 shrink-0"
                 />
               ) : (
-                <div className="w-9 h-9 rounded-full bg-[#0F2E22] border border-[#00FF85]/35 flex items-center justify-center text-[#00FF85] font-bold text-sm shrink-0">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#0F2E22] border border-[#00FF85]/35 flex items-center justify-center text-[#00FF85] font-bold text-sm shrink-0">
                   {displayNameToShow.charAt(0).toUpperCase()}
                 </div>
               )}
@@ -719,13 +732,14 @@ export default function DashboardLayout() {
 
         {/* Live Global Announcement Banner */}
         {broadcastActive && broadcastText && (
-          <div className="px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/25 flex items-center justify-center gap-2 text-xs text-[#00FF85] font-medium shrink-0">
+          <div className="px-3 sm:px-4 py-2 bg-[#0B221A] border-b border-[#00FF85]/25 flex items-center justify-center gap-2 text-xs text-[#00FF85] font-medium shrink-0">
             <Megaphone size={14} className="shrink-0" />
             <span className="truncate">{broadcastText}</span>
           </div>
         )}
 
-        <div className="flex-1 overflow-hidden">
+        {/* Primary Outlet Container with min-w-0 & min-h-0 so nested flex panels shrink cleanly */}
+        <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
           <Outlet />
         </div>
       </div>
@@ -753,7 +767,7 @@ function SidebarLink({
       className={({ isActive }) => {
         const active =
           isActive || (item.isChats && currentPath.startsWith('/dashboard/chats'));
-        return `w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
+        return `w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all overflow-hidden ${
           !expanded ? 'justify-center' : ''
         } ${
           active

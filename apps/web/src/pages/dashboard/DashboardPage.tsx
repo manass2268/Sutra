@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
@@ -92,6 +92,61 @@ interface Message {
 const slimScrollbar =
   '[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/10 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-white/20';
 
+function toDateObj(timestamp: any): Date {
+  if (!timestamp) return new Date();
+  if (typeof timestamp.toDate === 'function') return timestamp.toDate();
+  if (typeof timestamp.seconds === 'number') return new Date(timestamp.seconds * 1000);
+  if (timestamp instanceof Date) return timestamp;
+  return new Date();
+}
+
+function getLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatWhatsAppDateDivider(date: Date): string {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86400000);
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays > 1 && diffDays < 7) {
+    return date.toLocaleDateString('en-IN', { weekday: 'long' });
+  }
+  return date.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function formatWhatsAppSidebarDate(timestamp: any): string {
+  const date = toDateObj(timestamp);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86400000);
+
+  if (diffDays === 0) {
+    return date.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+  if (diffDays === 1) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 export default function DashboardPage() {
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
   const [chats, setChats] = useState<ChatRoom[]>([]);
@@ -103,6 +158,7 @@ export default function DashboardPage() {
   const [showRightPanel, setShowRightPanel] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
   );
+  const [brokenAvatars, setBrokenAvatars] = useState<Record<string, boolean>>({});
 
   // Mobile PWA Notification Permission State
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
@@ -140,6 +196,7 @@ export default function DashboardPage() {
   const [chatListWidth, setChatListWidth] = useState(340);
   const isResizingRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messageInputRef = useRef<HTMLInputElement>(null);
 
   // New Chat / Group Modal State
@@ -152,15 +209,21 @@ export default function DashboardPage() {
   const [groupName, setGroupName] = useState('');
   const [selectedUsers, setSelectedUsers] = useState<AppUser[]>([]);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
-  // Drag-to-resize handler for Chats Sidebar
+  // Viewport-aware drag-to-resize handler: ensures conversation pane always keeps >= 380px
   useEffect(() => {
+    const getMaxAllowedWidth = () => {
+      if (!containerRef.current) return 480;
+      const containerWidth = containerRef.current.getBoundingClientRect().width;
+      return Math.min(480, Math.max(270, containerWidth - 380));
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizingRef.current || !containerRef.current) return;
       const containerLeft = containerRef.current.getBoundingClientRect().left;
-      const newWidth = Math.min(Math.max(e.clientX - containerLeft, 270), 500);
+      const maxAllowed = getMaxAllowedWidth();
+      const newWidth = Math.min(Math.max(e.clientX - containerLeft, 270), maxAllowed);
       setChatListWidth(newWidth);
     };
 
@@ -172,11 +235,18 @@ export default function DashboardPage() {
       }
     };
 
+    const handleWindowResize = () => {
+      const maxAllowed = getMaxAllowedWidth();
+      setChatListWidth((prev) => Math.min(prev, maxAllowed));
+    };
+
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('resize', handleWindowResize);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('resize', handleWindowResize);
     };
   }, []);
 
@@ -209,7 +279,10 @@ export default function DashboardPage() {
     const perm = await enableMobilePushNotifications(currentUser.uid);
     setNotifPermission(perm);
     if (perm === 'granted') {
-      await showPwaNotification('SUTRAA Alerts Enabled', 'You will now receive message notifications on your phone.');
+      await showPwaNotification(
+        'SUTRAA Alerts Enabled',
+        'You will now receive message notifications on your phone.'
+      );
     }
   };
 
@@ -240,12 +313,6 @@ export default function DashboardPage() {
         id: docSnap.id,
         ...docSnap.data(),
       })) as ChatRoom[];
-
-      chatList.sort((a, b) => {
-        const timeA = a.updatedAt?.seconds || 0;
-        const timeB = b.updatedAt?.seconds || 0;
-        return timeB - timeA;
-      });
 
       if (isInitialChatsSnapshotRef.current) {
         chatList.forEach((c) => {
@@ -295,6 +362,10 @@ export default function DashboardPage() {
     setExpandedInfoSection(null);
     setCallNotice('');
 
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = 0;
+    }
+
     if (!activeChat) {
       setMessages([]);
       return;
@@ -314,7 +385,6 @@ export default function DashboardPage() {
       })) as Message[];
       setMessages(msgList);
       markChatAsRead(activeChat.id);
-      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
     });
 
     return () => unsub();
@@ -468,6 +538,7 @@ export default function DashboardPage() {
     const textToSend = newMessage.trim();
     setNewMessage('');
     setShowEmojiPicker(false);
+    messagesContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
 
     await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
       text: textToSend,
@@ -495,6 +566,8 @@ export default function DashboardPage() {
 
   const handleSendAttachment = async (payload: ChatAttachmentPayload) => {
     if (!activeChat || !currentUser) return;
+
+    messagesContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
 
     await addDoc(collection(db, 'chats', activeChat.id, 'messages'), {
       text: '',
@@ -600,21 +673,31 @@ export default function DashboardPage() {
 
   const totalUnreadChats = chats.filter((c) => getUnreadCount(c) > 0).length;
 
-  const formatTime = (timestamp: any) => {
-    if (!timestamp?.seconds) return '';
-    return new Date(timestamp.seconds * 1000).toLocaleTimeString([], {
+  const formatBubbleTime = (date: Date) => {
+    return date.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
+      hour12: true,
     });
   };
 
-  const filteredChats = chats.filter((chat) => {
-    const nameMatch = getChatName(chat).toLowerCase().includes(searchQuery.toLowerCase());
-    if (activeFilter === 'Groups') return nameMatch && chat.isGroup;
-    if (activeFilter === 'Unread') return nameMatch && getUnreadCount(chat) > 0;
-    if (activeFilter === 'Pinned') return nameMatch && Boolean(chat.isPinned);
-    return nameMatch;
-  });
+  // Optimistic chronological sort so pending serverTimestamp() keeps chat anchored at top
+  const filteredChats = useMemo(() => {
+    const nowMs = Date.now();
+    return [...chats]
+      .sort((a, b) => {
+        const timeA = a.updatedAt?.seconds ? a.updatedAt.seconds * 1000 : nowMs;
+        const timeB = b.updatedAt?.seconds ? b.updatedAt.seconds * 1000 : nowMs;
+        return timeB - timeA;
+      })
+      .filter((chat) => {
+        const nameMatch = getChatName(chat).toLowerCase().includes(searchQuery.toLowerCase());
+        if (activeFilter === 'Groups') return nameMatch && chat.isGroup;
+        if (activeFilter === 'Unread') return nameMatch && getUnreadCount(chat) > 0;
+        if (activeFilter === 'Pinned') return nameMatch && Boolean(chat.isPinned);
+        return nameMatch;
+      });
+  }, [chats, searchQuery, activeFilter, currentUser?.uid, activeChat?.id]);
 
   const sharedImages = messages.filter((m) => !m.deleted && m.fileType === 'image' && m.fileUrl);
   const sharedDocs = messages.filter((m) => !m.deleted && m.fileType === 'document' && m.fileUrl);
@@ -624,7 +707,7 @@ export default function DashboardPage() {
   return (
     <div
       ref={containerRef}
-      className="h-full w-full bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative"
+      className="h-full w-full max-w-full min-h-0 bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative"
     >
       {/* Real-Time Voice & Video Call Modal + Incoming Call Listener */}
       <CallModal
@@ -650,7 +733,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => setPreviewImageUrl(null)}
-            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="absolute top-4 right-4 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20"
           >
             <X size={20} />
           </button>
@@ -658,21 +741,21 @@ export default function DashboardPage() {
             src={previewImageUrl}
             alt="Preview"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-[92vw] rounded-2xl object-contain border border-white/10 shadow-2xl"
+            className="max-h-[85dvh] max-w-[92vw] rounded-2xl object-contain border border-white/10 shadow-2xl"
           />
         </div>
       )}
 
       {/* 1. RESIZABLE CHATS SIDEBAR */}
       <section
-        style={{ width: typeof window !== 'undefined' && window.innerWidth >= 768 ? `${chatListWidth}px` : undefined }}
-        className={`w-full md:w-auto bg-[#07110E] border-r border-white/10 flex-col shrink-0 relative ${
+        style={{ '--chat-list-w': `${chatListWidth}px` } as CSSProperties}
+        className={`w-full md:w-[275px] lg:w-[var(--chat-list-w)] max-w-full h-full min-h-0 bg-[#07110E] border-r border-white/10 flex-col shrink-0 overflow-hidden relative select-none ${
           activeChat ? 'hidden md:flex' : 'flex'
         }`}
       >
-        <div className="px-4 pt-4 pb-2.5 flex items-center justify-between shrink-0">
-          <h1 className="text-xl font-bold tracking-tight text-white">Chats</h1>
-          <div className="flex items-center gap-1">
+        <div className="px-4 pt-4 pb-2.5 flex items-center justify-between gap-2 shrink-0">
+          <h1 className="text-xl font-bold tracking-tight text-white truncate">Chats</h1>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() => openNewChatModal(false)}
               title="New Chat / Group"
@@ -695,8 +778,8 @@ export default function DashboardPage() {
           <div className="mx-3 mb-2.5 px-3 py-2 rounded-xl bg-[#0D261E] border border-[#00FF85]/30 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <BellRing size={15} className="text-[#00FF85] shrink-0" />
-              <span className="text-[11px] text-gray-200 leading-tight">
-                Turn on phone notifications for new messages
+              <span className="text-[11px] text-gray-200 leading-tight truncate">
+                Turn on phone notifications
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -726,25 +809,25 @@ export default function DashboardPage() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search or start a new chat"
-              className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2 rounded-lg border border-white/5 focus:outline-none focus:border-[#00FF85]/40 transition"
+              className="w-full bg-[#0C1B17] text-[13px] text-gray-200 placeholder-gray-500 pl-10 pr-4 py-2 rounded-xl border border-white/[0.07] focus:outline-none focus:border-[#00FF85]/45 transition"
             />
           </div>
         </div>
 
-        <div className="px-3 pb-2.5 flex items-center gap-1.5 flex-wrap shrink-0 border-b border-white/5">
+        <div className="px-3 pb-2.5 flex items-center gap-1.5 flex-wrap shrink-0 border-b border-white/[0.06]">
           {(['All', 'Unread', 'Groups', 'Pinned'] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveFilter(tab)}
               className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
                 activeFilter === tab
-                  ? 'bg-[#00FF85]/20 text-[#00FF85] border border-[#00FF85]/30'
+                  ? 'bg-[#00FF85]/20 text-[#00FF85] border border-[#00FF85]/35'
                   : 'bg-[#0C1B17] text-gray-400 hover:bg-white/10 hover:text-gray-200 border border-transparent'
               }`}
             >
               <span>{tab}</span>
               {tab === 'Unread' && totalUnreadChats > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#00FF85] text-[#040B0A]">
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none bg-[#00FF85] text-[#040B0A]">
                   {totalUnreadChats}
                 </span>
               )}
@@ -752,7 +835,7 @@ export default function DashboardPage() {
           ))}
         </div>
 
-        <div className={`flex-1 overflow-y-auto ${slimScrollbar}`}>
+        <div className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-1.5 px-2 space-y-1 ${slimScrollbar}`}>
           {filteredChats.length === 0 ? (
             <div className="text-center py-14 px-4">
               <p className="text-sm text-gray-500 mb-4">
@@ -782,32 +865,50 @@ export default function DashboardPage() {
                     setActiveChat(chat);
                     if (unread > 0) markChatAsRead(chat.id);
                   }}
-                  className={`flex items-center gap-3 px-3.5 py-3 cursor-pointer transition border-b border-white/[0.04] ${
-                    isSelected ? 'bg-[#0F241D]' : 'hover:bg-white/[0.04]'
+                  className={`flex items-center gap-3 pl-3 pr-4 py-2.5 rounded-xl cursor-pointer transition ${
+                    isSelected
+                      ? 'bg-[#0F261E] border border-[#00FF85]/20'
+                      : 'border border-transparent hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="relative shrink-0">
                     {chat.isGroup ? (
-                      <div className="w-12 h-12 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
-                        <Users size={20} />
+                      <div className="w-11 h-11 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/25 flex items-center justify-center text-[#00FF85]">
+                        <Users size={19} />
                       </div>
-                    ) : avatar ? (
-                      <img src={avatar} alt={name} className="w-12 h-12 rounded-full object-cover" />
+                    ) : avatar && !brokenAvatars[chat.id] ? (
+                      <img
+                        src={avatar}
+                        alt={name}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenAvatars((prev) => ({ ...prev, [chat.id]: true }))
+                        }
+                        className="w-11 h-11 rounded-full object-cover border border-white/10"
+                      />
                     ) : (
-                      <div className="w-12 h-12 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center font-bold text-base">
+                      <div className="w-11 h-11 rounded-full bg-[#0F2E22] border border-[#00FF85]/20 text-[#00FF85] flex items-center justify-center font-bold text-sm">
                         {name.charAt(0).toUpperCase()}
                       </div>
                     )}
-                    <span className="absolute bottom-0 right-0 w-3 h-3 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
+                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-[#00FF85] border-2 border-[#07110E] rounded-full" />
                   </div>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-baseline mb-0.5">
-                      <h3 className={`text-[15px] truncate ${unread > 0 ? 'font-bold text-white' : 'font-medium text-gray-100'}`}>
+                  <div className="flex-1 min-w-0 overflow-hidden">
+                    <div className="flex justify-between items-center gap-2 mb-0.5">
+                      <h3
+                        className={`text-[14.5px] leading-snug truncate ${
+                          unread > 0 ? 'font-bold text-white' : 'font-medium text-gray-100'
+                        }`}
+                      >
                         {name}
                       </h3>
-                      <span className={`text-[11px] shrink-0 ml-2 ${unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-500'}`}>
-                        {formatTime(chat.updatedAt)}
+                      <span
+                        className={`text-[11px] tabular-nums shrink-0 ${
+                          unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-400'
+                        }`}
+                      >
+                        {formatWhatsAppSidebarDate(chat.updatedAt)}
                       </span>
                     </div>
                     <div className="flex justify-between items-center gap-2">
@@ -815,7 +916,11 @@ export default function DashboardPage() {
                         {isLastFromMe && unread === 0 && (
                           <CheckCheck size={14} className="text-[#00FF85] shrink-0" />
                         )}
-                        <p className={`text-[13px] truncate ${unread > 0 ? 'text-gray-100 font-medium' : 'text-gray-400'}`}>
+                        <p
+                          className={`text-[12.5px] truncate ${
+                            unread > 0 ? 'text-gray-100 font-medium' : 'text-gray-400'
+                          }`}
+                        >
                           {chat.lastMessage || 'Say hi!'}
                         </p>
                       </div>
@@ -832,98 +937,110 @@ export default function DashboardPage() {
           )}
         </div>
 
+        {/* Desktop Drag Resize Handle (lg+ only so 768px tablet never crowds) */}
         <div
           onMouseDown={startResizing}
           title="Drag to resize"
-          className="hidden md:block absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
+          className="hidden lg:block absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-[#00FF85]/50 active:bg-[#00FF85] transition-colors z-20"
         />
       </section>
 
       {/* 2. CHAT WINDOW */}
       <main
-        className={`flex-1 flex-col bg-[#050C0A] relative min-w-0 ${
+        className={`flex-1 flex-col bg-[#050C0A] relative min-w-0 h-full overflow-hidden ${
           activeChat ? 'flex' : 'hidden md:flex'
         }`}
       >
         {activeChat ? (
           <>
-            <header className="h-[60px] px-3 sm:px-4 border-b border-white/10 bg-[#07110E] flex items-center justify-between shrink-0 z-10">
+            <header className="h-[60px] px-2.5 sm:px-5 border-b border-white/10 bg-[#07110E] flex items-center justify-between gap-2 shrink-0 z-10">
               <div
                 onClick={() => setShowRightPanel(!showRightPanel)}
-                className="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer"
+                className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 cursor-pointer"
               >
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveChat(null);
                   }}
-                  className="md:hidden p-1.5 -ml-1 rounded-full text-gray-400 hover:bg-white/10 hover:text-white transition"
+                  className="md:hidden p-1.5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white transition shrink-0"
                 >
                   <ArrowLeft size={20} />
                 </button>
 
                 {activeChat.isGroup ? (
-                  <div className="w-10 h-10 rounded-full bg-[#00FF85]/15 flex items-center justify-center text-[#00FF85] shrink-0">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#00FF85]/15 flex items-center justify-center text-[#00FF85] shrink-0">
                     <Users size={18} />
                   </div>
-                ) : getChatAvatar(activeChat) ? (
-                  <img src={getChatAvatar(activeChat)!} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />
+                ) : getChatAvatar(activeChat) && !brokenAvatars[`header_${activeChat.id}`] ? (
+                  <img
+                    src={getChatAvatar(activeChat)!}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setBrokenAvatars((prev) => ({
+                        ...prev,
+                        [`header_${activeChat.id}`]: true,
+                      }))
+                    }
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shrink-0"
+                  />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center font-bold shrink-0">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center font-bold text-sm shrink-0">
                     {getChatName(activeChat).charAt(0).toUpperCase()}
                   </div>
                 )}
 
-                <div className="min-w-0">
-                  <h2 className="text-[15px] font-semibold text-white leading-tight truncate">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[14.5px] sm:text-[15px] font-semibold text-white leading-tight truncate">
                     {getChatName(activeChat)}
                   </h2>
-                  <p className="text-[12px] text-[#00FF85]/80 leading-tight mt-0.5">
+                  <p className="text-[11.5px] text-[#00FF85]/80 leading-tight mt-0.5 truncate">
                     {activeChat.isGroup ? `${activeChat.participants.length} members` : 'online'}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400">
+              <div className="flex items-center gap-0.5 sm:gap-1 text-gray-400 shrink-0">
                 <button
                   type="button"
                   onClick={() => handleStartCall('video')}
                   title="Video Call"
-                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                  className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
                 >
-                  <Video size={18} />
+                  <Video size={17} />
                 </button>
                 <button
                   type="button"
                   onClick={() => handleStartCall('audio')}
                   title="Voice Call"
-                  className="p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
+                  className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 hover:text-[#00FF85] transition"
                 >
-                  <Phone size={17} />
+                  <Phone size={16} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowChatSearch((prev) => !prev)}
                   title="Search in Chat"
-                  className={`p-2 rounded-full transition ${
+                  className={`p-1.5 sm:p-2 rounded-full transition ${
                     showChatSearch
                       ? 'bg-[#00FF85]/15 text-[#00FF85]'
                       : 'hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <Search size={17} />
+                  <Search size={16} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowRightPanel(!showRightPanel)}
                   title="Chat Info"
-                  className={`p-2 rounded-full transition ${
+                  className={`p-1.5 sm:p-2 rounded-full transition ${
                     showRightPanel
                       ? 'bg-[#00FF85]/15 text-[#00FF85]'
                       : 'hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <Info size={18} />
+                  <Info size={17} />
                 </button>
               </div>
             </header>
@@ -936,146 +1053,167 @@ export default function DashboardPage() {
             />
 
             {callNotice && (
-              <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between">
-                <span>{callNotice}</span>
-                <button type="button" onClick={() => setCallNotice('')}>
+              <div className="px-4 py-2 bg-[#0F241D] border-b border-[#00FF85]/30 text-xs text-[#00FF85] flex items-center justify-between gap-2 shrink-0">
+                <span className="truncate">{callNotice}</span>
+                <button type="button" onClick={() => setCallNotice('')} className="shrink-0">
                   <X size={14} />
                 </button>
               </div>
             )}
 
+            {/* Native Bottom-Anchored Messages Area */}
             <div
+              ref={messagesContainerRef}
               style={{
                 backgroundImage:
                   'radial-gradient(rgba(0, 255, 133, 0.04) 1px, transparent 1px)',
                 backgroundSize: '22px 22px',
               }}
-              className={`flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 py-4 flex flex-col ${slimScrollbar}`}
+              className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col-reverse ${slimScrollbar}`}
             >
-              <div className="flex justify-center mb-4">
-                <span className="px-3 py-1 rounded-lg bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
-                  Today
-                </span>
-              </div>
+              <div className="px-3.5 sm:px-8 lg:px-12 py-4 flex flex-col min-w-0">
+                {messages.map((msg, idx) => {
+                  const isMe = msg.senderId === currentUser?.uid;
+                  const msgDate = toDateObj(msg.createdAt);
+                  const currentDateKey = getLocalDateKey(msgDate);
 
-              {messages.map((msg, idx) => {
-                const isMe = msg.senderId === currentUser?.uid;
-                const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
-                const isHighlighted = highlightedMsgId === msg.id;
+                  const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                  const prevDateKey = prevMsg ? getLocalDateKey(toDateObj(prevMsg.createdAt)) : null;
+                  const isNewDay = currentDateKey !== prevDateKey;
+                  const dateDividerLabel = isNewDay ? formatWhatsAppDateDivider(msgDate) : null;
 
-                return (
-                  <div
-                    id={`msg-${msg.id}`}
-                    key={msg.id}
-                    className={`group flex items-center gap-1.5 ${isMe ? 'justify-end' : 'justify-start'} ${
-                      isSameSenderAsPrev ? 'mt-1' : 'mt-3'
-                    }`}
-                  >
-                    {isMe && !msg.deleted && (
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePinMessage(msg)}
-                        title={msg.pinned ? 'Unpin message' : 'Pin message'}
-                        className={`opacity-0 group-hover:opacity-100 p-1 rounded-full transition ${
-                          msg.pinned
-                            ? 'opacity-100 text-[#00FF85]'
-                            : 'text-gray-500 hover:text-white hover:bg-white/5'
-                        }`}
-                      >
-                        <Pin size={12} />
-                      </button>
-                    )}
+                  const isSameSenderAsPrev = !isNewDay && prevMsg?.senderId === msg.senderId;
+                  const isHighlighted = highlightedMsgId === msg.id;
 
-                    <div
-                      className={`relative max-w-[82%] sm:max-w-[65%] px-3 py-1.5 shadow-sm transition-all ${
-                        isMe
-                          ? `bg-[#0B3B2A] text-gray-100 rounded-lg ${!isSameSenderAsPrev ? 'rounded-tr-none' : ''}`
-                          : `bg-[#101F1B] text-gray-100 rounded-lg border border-white/[0.04] ${!isSameSenderAsPrev ? 'rounded-tl-none' : ''}`
-                      } ${isHighlighted ? 'ring-2 ring-[#00FF85] scale-[1.01]' : ''}`}
-                    >
-                      {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
-                        <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5">{msg.senderName}</p>
+                  return (
+                    <div key={msg.id} className="flex flex-col min-w-0">
+                      {dateDividerLabel && (
+                        <div className={`${idx === 0 ? 'mb-3' : 'my-3.5'} flex justify-center`}>
+                          <span className="px-3 py-1 rounded-lg bg-[#0B1915] text-[11px] font-medium text-gray-300 border border-white/10 shadow-sm">
+                            {dateDividerLabel}
+                          </span>
+                        </div>
                       )}
 
-                      {msg.deleted ? (
-                        <span className="text-xs italic text-gray-400">This message was deleted</span>
-                      ) : (
-                        <>
-                          {msg.fileType === 'image' && msg.fileUrl && (
-                            <div className="mb-1.5 pt-0.5">
-                              <img
-                                src={msg.fileUrl}
-                                alt={msg.fileName || 'Shared photo'}
-                                onClick={() => setPreviewImageUrl(msg.fileUrl!)}
-                                className="max-h-60 w-auto rounded-lg object-cover cursor-pointer border border-white/10 hover:opacity-95"
-                              />
-                            </div>
+                      <div
+                        id={`msg-${msg.id}`}
+                        className={`group flex items-center gap-1.5 min-w-0 ${
+                          isMe ? 'justify-end' : 'justify-start'
+                        } ${isSameSenderAsPrev ? 'mt-1' : 'mt-2.5'}`}
+                      >
+                        {isMe && !msg.deleted && (
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePinMessage(msg)}
+                            title={msg.pinned ? 'Unpin message' : 'Pin message'}
+                            className={`hidden sm:inline-flex opacity-0 group-hover:opacity-100 p-1 rounded-full transition shrink-0 ${
+                              msg.pinned
+                                ? 'opacity-100 text-[#00FF85]'
+                                : 'text-gray-500 hover:text-white hover:bg-white/5'
+                            }`}
+                          >
+                            <Pin size={12} />
+                          </button>
+                        )}
+
+                        <div
+                          className={`relative max-w-[85%] sm:max-w-[68%] min-w-0 px-3 py-2 shadow-sm transition-all ${
+                            isMe
+                              ? `bg-[#0B3B2A] text-gray-100 rounded-xl ${
+                                  !isSameSenderAsPrev ? 'rounded-tr-none' : ''
+                                }`
+                              : `bg-[#101F1B] text-gray-100 rounded-xl border border-white/[0.04] ${
+                                  !isSameSenderAsPrev ? 'rounded-tl-none' : ''
+                                }`
+                          } ${isHighlighted ? 'ring-2 ring-[#00FF85]' : ''}`}
+                        >
+                          {!isMe && activeChat.isGroup && !isSameSenderAsPrev && (
+                            <p className="text-[11px] font-semibold text-[#00FF85] mb-0.5 truncate">
+                              {msg.senderName}
+                            </p>
                           )}
 
-                          {msg.fileType === 'document' && msg.fileUrl && (
-                            <a
-                              href={msg.fileUrl}
-                              download={msg.fileName || 'document'}
-                              className="flex items-center gap-2.5 p-2 mb-1 rounded-lg bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition"
-                            >
-                              <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
-                                <FileText size={16} />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium text-white truncate">
-                                  {msg.fileName || 'Attachment'}
-                                </p>
-                                {msg.fileSize && (
-                                  <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
-                                )}
-                              </div>
-                              <Download size={14} className="text-[#00FF85] shrink-0" />
-                            </a>
-                          )}
-
-                          <div className="flex flex-wrap items-end gap-x-2.5">
-                            {msg.text && (
-                              <span className="text-[14px] leading-[1.35] break-words whitespace-pre-wrap">
-                                {msg.text}
-                              </span>
-                            )}
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
-                                isMe ? 'text-[#86efac]/75' : 'text-gray-400/80'
-                              }`}
-                            >
-                              {msg.pinned && <Pin size={10} className="text-[#00FF85]" />}
-                              {formatTime(msg.createdAt)}
-                              {isMe && <CheckCheck size={13} className="text-[#00FF85]" />}
+                          {msg.deleted ? (
+                            <span className="text-xs italic text-gray-400">
+                              This message was deleted
                             </span>
-                          </div>
-                        </>
-                      )}
-                    </div>
+                          ) : (
+                            <>
+                              {msg.fileType === 'image' && msg.fileUrl && (
+                                <div className="mb-1.5 pt-0.5">
+                                  <img
+                                    src={msg.fileUrl}
+                                    alt={msg.fileName || 'Shared photo'}
+                                    onClick={() => setPreviewImageUrl(msg.fileUrl!)}
+                                    className="max-h-60 max-w-full w-auto rounded-lg object-cover cursor-pointer border border-white/10 hover:opacity-95"
+                                  />
+                                </div>
+                              )}
 
-                    {!isMe && !msg.deleted && (
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePinMessage(msg)}
-                        title={msg.pinned ? 'Unpin message' : 'Pin message'}
-                        className={`opacity-0 group-hover:opacity-100 p-1 rounded-full transition ${
-                          msg.pinned
-                            ? 'opacity-100 text-[#00FF85]'
-                            : 'text-gray-500 hover:text-white hover:bg-white/5'
-                        }`}
-                      >
-                        <Pin size={12} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-              <div ref={messagesEndRef} />
+                              {msg.fileType === 'document' && msg.fileUrl && (
+                                <a
+                                  href={msg.fileUrl}
+                                  download={msg.fileName || 'document'}
+                                  className="flex items-center gap-2.5 p-2 mb-1 rounded-lg bg-black/25 border border-white/10 hover:border-[#00FF85]/40 transition min-w-0"
+                                >
+                                  <div className="w-8 h-8 rounded-lg bg-[#00FF85]/15 text-[#00FF85] flex items-center justify-center shrink-0">
+                                    <FileText size={16} />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-medium text-white truncate">
+                                      {msg.fileName || 'Attachment'}
+                                    </p>
+                                    {msg.fileSize && (
+                                      <p className="text-[10px] text-gray-400">{msg.fileSize}</p>
+                                    )}
+                                  </div>
+                                  <Download size={14} className="text-[#00FF85] shrink-0" />
+                                </a>
+                              )}
+
+                              <div className="flex flex-wrap items-end gap-x-2 min-w-0">
+                                {msg.text && (
+                                  <span className="text-[14px] leading-[1.38] [overflow-wrap:anywhere] whitespace-pre-wrap min-w-0">
+                                    {msg.text}
+                                  </span>
+                                )}
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[10px] tabular-nums ml-auto pt-1 shrink-0 select-none ${
+                                    isMe ? 'text-[#86efac]/75' : 'text-gray-400/80'
+                                  }`}
+                                >
+                                  {msg.pinned && <Pin size={10} className="text-[#00FF85]" />}
+                                  {formatBubbleTime(msgDate)}
+                                  {isMe && <CheckCheck size={13} className="text-[#00FF85]" />}
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {!isMe && !msg.deleted && (
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePinMessage(msg)}
+                            title={msg.pinned ? 'Unpin message' : 'Pin message'}
+                            className={`hidden sm:inline-flex opacity-0 group-hover:opacity-100 p-1 rounded-full transition shrink-0 ${
+                              msg.pinned
+                                ? 'opacity-100 text-[#00FF85]'
+                                : 'text-gray-500 hover:text-white hover:bg-white/5'
+                            }`}
+                          >
+                            <Pin size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Input Footer with Emoji Picker & Attachment Popover */}
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 pb-[env(safe-area-inset-bottom)]">
               <EmojiPickerPopover
                 isOpen={showEmojiPicker}
                 onClose={() => setShowEmojiPicker(false)}
@@ -1093,9 +1231,9 @@ export default function DashboardPage() {
 
               <form
                 onSubmit={handleSendMessage}
-                className="px-3 sm:px-4 py-2.5 bg-[#07110E] border-t border-white/10"
+                className="px-2.5 sm:px-4 py-2 sm:py-2.5 bg-[#07110E] border-t border-white/10"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1103,7 +1241,7 @@ export default function DashboardPage() {
                       setShowAttachMenu(false);
                     }}
                     title="Insert Emoji"
-                    className={`p-2 rounded-full transition ${
+                    className={`p-2 rounded-full transition shrink-0 ${
                       showEmojiPicker
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1119,7 +1257,7 @@ export default function DashboardPage() {
                       setShowEmojiPicker(false);
                     }}
                     title="Attach Photo or Document"
-                    className={`p-2 rounded-full transition ${
+                    className={`p-2 rounded-full transition shrink-0 ${
                       showAttachMenu
                         ? 'bg-[#00FF85]/15 text-[#00FF85]'
                         : 'text-gray-400 hover:bg-white/5 hover:text-[#00FF85]'
@@ -1134,7 +1272,7 @@ export default function DashboardPage() {
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
                     placeholder="Type a message"
-                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-4 py-2.5 rounded-lg border border-white/5 focus:outline-none focus:border-[#00FF85]/40 transition min-w-0"
+                    className="flex-1 bg-[#0C1B17] text-sm text-white placeholder-gray-500 px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-full border border-white/10 focus:outline-none focus:border-[#00FF85]/45 transition min-w-0"
                   />
 
                   <button
@@ -1167,21 +1305,23 @@ export default function DashboardPage() {
         )}
       </main>
 
-      {/* 3. RIGHT INFO PANEL */}
+      {/* 3. ADAPTIVE RIGHT INFO PANEL */}
       {activeChat && showRightPanel && (
         <>
           <div
             onClick={() => setShowRightPanel(false)}
             className="fixed inset-0 bg-black/60 z-30 xl:hidden"
           />
-          <aside className={`fixed xl:static inset-y-0 right-0 z-40 w-[300px] bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto shrink-0 shadow-2xl xl:shadow-none ${slimScrollbar}`}>
+          <aside
+            className={`fixed xl:static inset-y-0 right-0 z-40 w-[min(88vw,300px)] xl:w-[300px] h-full min-h-0 bg-[#07110E] border-l border-white/10 flex flex-col overflow-y-auto overflow-x-hidden shrink-0 shadow-2xl xl:shadow-none ${slimScrollbar}`}
+          >
             <div className="h-[60px] px-4 border-b border-white/10 flex items-center justify-between shrink-0">
-              <span className="text-sm font-semibold text-gray-200">
+              <span className="text-sm font-semibold text-gray-200 truncate">
                 {activeChat.isGroup ? 'Group info' : 'Contact info'}
               </span>
               <button
                 onClick={() => setShowRightPanel(false)}
-                className="p-1.5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white"
+                className="p-1.5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white shrink-0"
               >
                 <X size={18} />
               </button>
@@ -1192,14 +1332,27 @@ export default function DashboardPage() {
                 <div className="w-20 h-20 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/30 flex items-center justify-center text-[#00FF85] mb-3">
                   <Users size={32} />
                 </div>
-              ) : getChatAvatar(activeChat) ? (
-                <img src={getChatAvatar(activeChat)!} alt="" className="w-20 h-20 rounded-full object-cover mb-3" />
+              ) : getChatAvatar(activeChat) && !brokenAvatars[`panel_${activeChat.id}`] ? (
+                <img
+                  src={getChatAvatar(activeChat)!}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenAvatars((prev) => ({
+                      ...prev,
+                      [`panel_${activeChat.id}`]: true,
+                    }))
+                  }
+                  className="w-20 h-20 rounded-full object-cover mb-3"
+                />
               ) : (
                 <div className="w-20 h-20 rounded-full bg-[#0F2E22] border border-[#00FF85]/30 text-[#00FF85] flex items-center justify-center text-2xl font-bold mb-3">
                   {getChatName(activeChat).charAt(0).toUpperCase()}
                 </div>
               )}
-              <h3 className="text-base font-bold text-white">{getChatName(activeChat)}</h3>
+              <h3 className="text-base font-bold text-white max-w-full truncate">
+                {getChatName(activeChat)}
+              </h3>
               <p className="text-xs text-[#00FF85]/80 mt-0.5">
                 {activeChat.isGroup ? `${activeChat.participants.length} members` : 'Online'}
               </p>
@@ -1251,11 +1404,11 @@ export default function DashboardPage() {
                 }
                 className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
               >
-                <div className="flex items-center gap-3">
-                  <ImageIcon size={16} className="text-[#00FF85]/80" />
-                  <span>Media & photos</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <ImageIcon size={16} className="text-[#00FF85]/80 shrink-0" />
+                  <span className="truncate">Media & photos</span>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-gray-500">
+                <div className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
                   <span>{sharedImages.length}</span>
                   <ChevronRight
                     size={15}
@@ -1290,11 +1443,11 @@ export default function DashboardPage() {
                 }
                 className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
               >
-                <div className="flex items-center gap-3">
-                  <Pin size={16} className="text-[#00FF85]/80" />
-                  <span>Pinned messages</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Pin size={16} className="text-[#00FF85]/80 shrink-0" />
+                  <span className="truncate">Pinned messages</span>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-gray-500">
+                <div className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
                   <span>{pinnedMessages.length}</span>
                   <ChevronRight
                     size={15}
@@ -1334,11 +1487,11 @@ export default function DashboardPage() {
                 }
                 className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
               >
-                <div className="flex items-center gap-3">
-                  <FileText size={16} className="text-[#00FF85]/80" />
-                  <span>Shared documents</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <FileText size={16} className="text-[#00FF85]/80 shrink-0" />
+                  <span className="truncate">Shared documents</span>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-gray-500">
+                <div className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
                   <span>{sharedDocs.length}</span>
                   <ChevronRight
                     size={15}
@@ -1356,9 +1509,9 @@ export default function DashboardPage() {
                         key={docItem.id}
                         href={docItem.fileUrl}
                         download={docItem.fileName || 'document'}
-                        className="flex items-center justify-between p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200"
+                        className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-gray-200 min-w-0"
                       >
-                        <span className="truncate pr-2">{docItem.fileName || 'Document'}</span>
+                        <span className="truncate">{docItem.fileName || 'Document'}</span>
                         <Download size={13} className="text-[#00FF85] shrink-0" />
                       </a>
                     ))
@@ -1373,13 +1526,15 @@ export default function DashboardPage() {
                 }
                 className="w-full flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 transition text-sm text-gray-300"
               >
-                <div className="flex items-center gap-3">
-                  <Settings size={16} className="text-[#00FF85]/80" />
-                  <span>{activeChat.isGroup ? 'Group settings' : 'Chat settings'}</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Settings size={16} className="text-[#00FF85]/80 shrink-0" />
+                  <span className="truncate">
+                    {activeChat.isGroup ? 'Group settings' : 'Chat settings'}
+                  </span>
                 </div>
                 <ChevronRight
                   size={15}
-                  className={`text-gray-500 transition-transform ${
+                  className={`text-gray-500 transition-transform shrink-0 ${
                     expandedInfoSection === 'settings' ? 'rotate-90 text-[#00FF85]' : ''
                   }`}
                 />
@@ -1398,13 +1553,13 @@ export default function DashboardPage() {
                   >
                     {isCurrentChatMuted ? (
                       <>
-                        <Bell size={14} className="text-[#00FF85]" />
-                        <span>Unmute Notifications</span>
+                        <Bell size={14} className="text-[#00FF85] shrink-0" />
+                        <span className="truncate">Unmute Notifications</span>
                       </>
                     ) : (
                       <>
-                        <BellOff size={14} className="text-gray-400" />
-                        <span>Mute Notifications</span>
+                        <BellOff size={14} className="text-gray-400 shrink-0" />
+                        <span className="truncate">Mute Notifications</span>
                       </>
                     )}
                   </button>
@@ -1415,8 +1570,10 @@ export default function DashboardPage() {
                     onClick={handleClearChatHistory}
                     className="w-full flex items-center gap-2.5 p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-xs text-red-400 disabled:opacity-50"
                   >
-                    <Trash2 size={14} />
-                    <span>{isClearingChat ? 'Clearing...' : 'Clear Chat History'}</span>
+                    <Trash2 size={14} className="shrink-0" />
+                    <span className="truncate">
+                      {isClearingChat ? 'Clearing...' : 'Clear Chat History'}
+                    </span>
                   </button>
                 </div>
               )}
@@ -1436,7 +1593,7 @@ export default function DashboardPage() {
                   const isYou = uid === currentUser?.uid;
                   const isAdmin = uid === activeChat.createdBy;
                   return (
-                    <div key={uid} className="flex items-center justify-between">
+                    <div key={uid} className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded-full bg-[#0F2E22] text-[#00FF85] flex items-center justify-center text-xs font-bold shrink-0">
                           {(detail?.displayName || 'U').charAt(0).toUpperCase()}
@@ -1445,7 +1602,11 @@ export default function DashboardPage() {
                           {detail?.displayName || 'User'} {isYou && '(You)'}
                         </span>
                       </div>
-                      <span className={`text-[11px] ${isAdmin ? 'text-[#00FF85] font-medium' : 'text-gray-500'}`}>
+                      <span
+                        className={`text-[11px] shrink-0 ${
+                          isAdmin ? 'text-[#00FF85] font-medium' : 'text-gray-500'
+                        }`}
+                      >
                         {isAdmin ? 'Admin' : 'Member'}
                       </span>
                     </div>
@@ -1457,15 +1618,24 @@ export default function DashboardPage() {
         </>
       )}
 
-      {/* NEW CHAT / GROUP MODAL */}
+      {/* VIEWPORT-SAFE NEW CHAT / GROUP MODAL */}
       {showNewChatModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#0A1512] border border-white/10 rounded-2xl w-full max-w-md p-6 shadow-2xl">
+        <div
+          onClick={() => setShowNewChatModal(false)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0A1512] border border-white/10 rounded-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6 shadow-2xl"
+          >
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold text-white">
                 {isCreatingGroup ? 'Create New Group' : 'Start New Chat'}
               </h3>
-              <button onClick={() => setShowNewChatModal(false)} className="text-gray-400 hover:text-white">
+              <button
+                onClick={() => setShowNewChatModal(false)}
+                className="text-gray-400 hover:text-white shrink-0"
+              >
                 <X size={20} />
               </button>
             </div>
@@ -1479,7 +1649,9 @@ export default function DashboardPage() {
                   setSearchError('');
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                  !isCreatingGroup ? 'bg-[#00FF85] text-[#040B0A]' : 'bg-white/5 text-gray-400 hover:text-white'
+                  !isCreatingGroup
+                    ? 'bg-[#00FF85] text-[#040B0A]'
+                    : 'bg-white/5 text-gray-400 hover:text-white'
                 }`}
               >
                 Direct Message
@@ -1492,7 +1664,9 @@ export default function DashboardPage() {
                   setSearchError('');
                 }}
                 className={`flex-1 py-2 rounded-xl text-xs font-bold transition ${
-                  isCreatingGroup ? 'bg-[#00FF85] text-[#040B0A]' : 'bg-white/5 text-gray-400 hover:text-white'
+                  isCreatingGroup
+                    ? 'bg-[#00FF85] text-[#040B0A]'
+                    : 'bg-white/5 text-gray-400 hover:text-white'
                 }`}
               >
                 Create Group
@@ -1509,13 +1683,13 @@ export default function DashboardPage() {
               />
             )}
 
-            <form onSubmit={handleSearchUser} className="flex gap-2 mb-4">
+            <form onSubmit={handleSearchUser} className="flex gap-2 mb-4 min-w-0">
               <input
                 type="text"
                 value={usernameQuery}
                 onChange={(e) => setUsernameQuery(e.target.value)}
                 placeholder="Enter exact username or email..."
-                className="flex-1 bg-[#050C0A] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-[#00FF85]"
+                className="flex-1 min-w-0 bg-[#050C0A] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-[#00FF85]"
               />
               <button
                 type="submit"
@@ -1533,7 +1707,7 @@ export default function DashboardPage() {
             )}
 
             {matchedUser && (
-              <div className="flex items-center justify-between p-3 rounded-xl bg-[#0E241C] border border-[#00FF85]/35 mb-4">
+              <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#0E241C] border border-[#00FF85]/35 mb-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-full bg-[#0F2E22] border border-[#00FF85]/30 text-[#00FF85] flex items-center justify-center font-bold text-sm shrink-0">
                     {matchedUser.displayName?.charAt(0).toUpperCase() || 'U'}
@@ -1577,13 +1751,15 @@ export default function DashboardPage() {
                 {selectedUsers.map((u) => (
                   <span
                     key={u.uid}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/30 text-xs text-[#00FF85]"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#00FF85]/15 border border-[#00FF85]/30 text-xs text-[#00FF85] max-w-full"
                   >
-                    {u.displayName || u.email}
+                    <span className="truncate">{u.displayName || u.email}</span>
                     <button
                       type="button"
-                      onClick={() => setSelectedUsers((prev) => prev.filter((item) => item.uid !== u.uid))}
-                      className="hover:text-white"
+                      onClick={() =>
+                        setSelectedUsers((prev) => prev.filter((item) => item.uid !== u.uid))
+                      }
+                      className="hover:text-white shrink-0"
                     >
                       <X size={12} />
                     </button>

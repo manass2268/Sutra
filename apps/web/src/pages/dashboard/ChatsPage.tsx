@@ -48,8 +48,25 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const myGhostModeRef = useRef(false);
+  const prevIsXlRef = useRef(
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
+  );
 
   const activeChat = chats.find((c) => c.id === activeChatId) || null;
+
+  // Automatically collapse docked right panel when shrinking below 1280px so conversation pane never crowds
+  useEffect(() => {
+    const handleResize = () => {
+      const isXl = window.innerWidth >= 1280;
+      if (prevIsXlRef.current && !isXl) {
+        setShowRightPanel(false);
+      }
+      prevIsXlRef.current = isXl;
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const showRestrictionToast = (msg: string) => {
     setRestrictionNotice(msg);
@@ -179,7 +196,10 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
         return chatObj;
       });
 
-      chatList.sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
+      const nowSec = Math.floor(Date.now() / 1000);
+      chatList.sort(
+        (a, b) => (b.updatedAt?.seconds ?? nowSec) - (a.updatedAt?.seconds ?? nowSec)
+      );
       setChats(chatList);
 
       const currentUnreadSum = chatList.reduce(
@@ -214,7 +234,6 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
 
     return () => unsub();
   }, [currentUser, location.state, triggerIncomingAlert]);
-
 
   useEffect(() => {
     if (!activeChatId || !currentUser) {
@@ -251,7 +270,6 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
           });
           batch.commit().catch(() => {});
         } else {
-        
           markChatAsRead(activeChatId);
         }
       } else if (document.visibilityState === 'visible') {
@@ -515,16 +533,16 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
   }, [messages, currentUser]);
 
   return (
-    <div className="h-full w-full bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative">
-      {/* Admin Governance Restriction Toast */}
+    <div className="h-full w-full max-w-full min-w-0 min-h-0 bg-[#040B0A] text-gray-100 flex overflow-hidden font-sans relative">
+      {/* Admin Governance Restriction Toast (Viewport-safe on 360px phones) */}
       {restrictionNotice && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] sm:w-auto px-4 py-3 rounded-2xl bg-[#1A0D0E] border border-red-500/35 text-xs font-semibold text-red-300 shadow-2xl flex items-center gap-2.5">
+        <div className="fixed bottom-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:max-w-md z-50 px-4 py-3 rounded-2xl bg-[#1A0D0E] border border-red-500/35 text-xs font-semibold text-red-300 shadow-2xl flex items-center gap-2.5">
           <AlertCircle size={16} className="text-red-400 shrink-0" />
-          <span className="flex-1">{restrictionNotice}</span>
+          <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{restrictionNotice}</span>
           <button
             type="button"
             onClick={() => setRestrictionNotice(null)}
-            className="text-red-400/70 hover:text-red-300"
+            className="text-red-400/70 hover:text-red-300 shrink-0"
           >
             <X size={14} />
           </button>
@@ -563,12 +581,21 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
       />
 
       {activeChat && showRightPanel && (
-        <ChatInfoPanel
-          activeChat={activeChat}
-          currentUserId={currentUser?.uid}
-          presenceMap={presenceMap}
-          onClose={() => setShowRightPanel(false)}
-        />
+        <>
+          <div
+            onClick={() => setShowRightPanel(false)}
+            aria-hidden="true"
+            className="fixed inset-0 bg-black/60 backdrop-blur-[1px] z-30 xl:hidden"
+          />
+          <div className="fixed xl:static inset-y-0 right-0 z-40 max-w-[88vw] h-full min-h-0 flex shrink-0 overflow-hidden shadow-2xl xl:shadow-none">
+            <ChatInfoPanel
+              activeChat={activeChat}
+              currentUserId={currentUser?.uid}
+              presenceMap={presenceMap}
+              onClose={() => setShowRightPanel(false)}
+            />
+          </div>
+        </>
       )}
 
       <NewChatModal
