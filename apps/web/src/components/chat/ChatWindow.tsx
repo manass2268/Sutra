@@ -71,6 +71,42 @@ interface ChatWindowProps {
   onOpenNewChat: () => void;
 }
 
+// Convert Firestore Timestamp / Date / pending serverTimestamp to valid Date
+function toMessageDate(timestamp: any): Date {
+  if (!timestamp) return new Date();
+  if (typeof timestamp.toDate === 'function') return timestamp.toDate();
+  if (typeof timestamp.seconds === 'number') return new Date(timestamp.seconds * 1000);
+  if (timestamp instanceof Date) return timestamp;
+  return new Date();
+}
+
+// Unique YYYY-MM-DD key per local calendar day
+function getLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// WhatsApp-style centered date divider pill label
+function formatWhatsAppDateDivider(date: Date): string {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86400000);
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays > 1 && diffDays < 7) {
+    return date.toLocaleDateString('en-IN', { weekday: 'long' });
+  }
+  return date.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
 export default function ChatWindow({
   activeChat,
   messages,
@@ -146,7 +182,6 @@ export default function ChatWindow({
     initialUnreadCountRef.current = unreadOnOpen;
     setSessionUnreadCount(unreadOnOpen);
 
-    // Ensure flex-col-reverse container starts cleanly at bottom (scrollTop = 0)
     if (messagesContainerRef.current) {
       messagesContainerRef.current.scrollTop = 0;
     }
@@ -164,12 +199,8 @@ export default function ChatWindow({
     checkedUnreadChatIdRef.current = activeChat.id;
 
     const unreadCount = initialUnreadCountRef.current;
-    if (unreadCount <= 0) {
-      // Zero unread messages -> flex-col-reverse automatically renders exact bottom!
-      return;
-    }
+    if (unreadCount <= 0) return;
 
-    // Sirf user ke last sent message ke BAAD aaye hue messages ko hi unread maanein
     let lastMyMsgIdx = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].senderId === currentUserId) {
@@ -213,7 +244,6 @@ export default function ChatWindow({
     return () => window.removeEventListener('click', handleOutsideClick);
   }, [openMenu, reactPicker]);
 
-  // In flex-col-reverse, scrollTop is 0 at the bottom and negative when scrolled up
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
     if (!container) return;
@@ -289,16 +319,22 @@ export default function ChatWindow({
     );
   };
 
-  const formatTime = (timestamp: any) => {
-    if (!timestamp?.seconds) {
-      return new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    }
-    return new Date(timestamp.seconds * 1000).toLocaleTimeString([], {
+  const formatBubbleTime = (date: Date) => {
+    return date.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
+      hour12: true,
+    });
+  };
+
+  const formatFullDateTimeTooltip = (date: Date) => {
+    return date.toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
     });
   };
 
@@ -649,12 +685,6 @@ export default function ChatWindow({
               className={`flex-1 overflow-y-auto flex flex-col-reverse ${slimScrollbar}`}
             >
               <div className="px-5 sm:px-9 lg:px-14 pt-5 pb-6 flex flex-col">
-                <div className="flex justify-center mb-4">
-                  <span className="px-3.5 py-1 rounded-full bg-[#0B1915] text-[11px] font-medium text-gray-400 border border-white/5 shadow-sm">
-                    Today
-                  </span>
-                </div>
-
                 {messages.length === 0 && (
                   <div className="my-6 text-center">
                     <p className="inline-block px-4 py-2 rounded-xl bg-[#0B1915] border border-white/5 text-xs text-gray-400">
@@ -666,8 +696,16 @@ export default function ChatWindow({
                 {messages.map((rawMsg, idx) => {
                   const msg = rawMsg as ExtendedMessage;
                   const isMe = msg.senderId === currentUserId;
+                  const msgDate = toMessageDate(msg.createdAt);
+                  const currentDateKey = getLocalDateKey(msgDate);
+
                   const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                  const isSameSenderAsPrev = prevMsg?.senderId === msg.senderId;
+                  const prevDateKey = prevMsg ? getLocalDateKey(toMessageDate(prevMsg.createdAt)) : null;
+                  const isNewDay = currentDateKey !== prevDateKey;
+                  const dateDividerLabel = isNewDay ? formatWhatsAppDateDivider(msgDate) : null;
+
+                  // Reset grouping on a new calendar day so the first bubble gets its speech tail
+                  const isSameSenderAsPrev = !isNewDay && prevMsg?.senderId === msg.senderId;
                   const isLastMessage = idx === messages.length - 1;
                   const status = resolveMessageStatus(msg, isLastMessage);
                   const isMenuOpen = openMenu?.id === msg.id;
@@ -682,6 +720,15 @@ export default function ChatWindow({
 
                   return (
                     <div key={msg.id} className="flex flex-col">
+                      {/* WhatsApp-Style Date Separator Pill (Today / Yesterday / Day / Full Date) */}
+                      {dateDividerLabel && (
+                        <div className={`${idx === 0 ? 'mb-3.5' : 'my-4'} flex justify-center`}>
+                          <span className="px-3.5 py-1 rounded-lg bg-[#0B1915]/95 backdrop-blur-sm text-[11.5px] font-medium text-gray-300 border border-white/[0.08] shadow-sm tracking-wide">
+                            {dateDividerLabel}
+                          </span>
+                        </div>
+                      )}
+
                       {/* Genuine Unread Messages Banner */}
                       {isFirstUnread && (
                         <div className="my-3.5 flex items-center gap-3">
@@ -700,7 +747,7 @@ export default function ChatWindow({
                         className={`${isNewlyArrived ? 'sutra-msg-enter' : ''} flex items-center gap-1.5 group relative ${
                           isMenuOpen || isReactOpen ? 'z-30' : ''
                         } ${isMe ? 'justify-end' : 'justify-start'} ${
-                          isSameSenderAsPrev && !isFirstUnread ? 'mt-1.5' : 'mt-3.5'
+                          isSameSenderAsPrev && !isFirstUnread ? 'mt-1.5' : 'mt-3'
                         } ${hasReactions ? 'mb-3.5' : ''}`}
                       >
                         {/* Hover Quick Actions (Left side for Sent messages) */}
@@ -926,11 +973,12 @@ export default function ChatWindow({
                             )}
 
                             <span
-                              className={`inline-flex items-center gap-1 text-[10px] ml-auto pt-1 shrink-0 select-none ${
+                              title={formatFullDateTimeTooltip(msgDate)}
+                              className={`inline-flex items-center gap-1 text-[10px] tabular-nums ml-auto pt-1 shrink-0 select-none ${
                                 isMe ? 'text-gray-300/75' : 'text-gray-400/80'
                               }`}
                             >
-                              {formatTime(msg.createdAt)}
+                              {formatBubbleTime(msgDate)}
                               {isMe && !msg.isDeleted && renderTickIcon(status)}
                             </span>
                           </div>

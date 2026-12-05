@@ -12,6 +12,36 @@ interface ChatListSidebarProps {
   onOpenNewChat: () => void;
 }
 
+// WhatsApp-style sidebar date/time label (Time today, Yesterday, or DD/MM/YYYY)
+function formatWhatsAppSidebarDate(timestamp: any): string {
+  const date = timestamp?.toDate
+    ? timestamp.toDate()
+    : timestamp?.seconds
+    ? new Date(timestamp.seconds * 1000)
+    : new Date();
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86400000);
+
+  if (diffDays === 0) {
+    return date.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+  if (diffDays === 1) {
+    return 'Yesterday';
+  }
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 export default function ChatListSidebar({
   chats,
   activeChat,
@@ -86,14 +116,6 @@ export default function ChatListSidebar({
 
   const totalUnreadChats = chats.filter((c) => getUnreadCount(c) > 0).length;
 
-  const formatTime = (timestamp: any) => {
-    const date = timestamp?.seconds ? new Date(timestamp.seconds * 1000) : new Date();
-    return date.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
   const renderSidebarTick = (chat: ChatRoom) => {
     if (chat.lastMessageStatus === 'read') {
       return <CheckCheck size={14} className="text-[#38BDF8] shrink-0" />;
@@ -103,7 +125,6 @@ export default function ChatListSidebar({
     }
     return <Check size={14} className="text-gray-400 shrink-0" />;
   };
-
 
   const sortedAndFilteredChats = useMemo(() => {
     const nowMs = Date.now();
@@ -251,7 +272,7 @@ export default function ChatListSidebar({
                   )}
                 </div>
 
-                {/* Name, Timestamp & Last Message */}
+                {/* Name, WhatsApp Date/Time & Last Message */}
                 <div className="flex-1 min-w-0 overflow-hidden">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <h3
@@ -266,7 +287,7 @@ export default function ChatListSidebar({
                         unread > 0 ? 'text-[#00FF85] font-semibold' : 'text-gray-400'
                       }`}
                     >
-                      {formatTime(chat.updatedAt)}
+                      {formatWhatsAppSidebarDate(chat.updatedAt)}
                     </span>
                   </div>
 
