@@ -92,7 +92,9 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
       const ghost = data.ghostMode === true;
       setMyGhostMode(ghost);
       myGhostModeRef.current = ghost;
-      setMyReadReceipts(ghost ? false : typeof data.readReceipts === 'boolean' ? data.readReceipts : true);
+      setMyReadReceipts(
+        ghost ? false : typeof data.readReceipts === 'boolean' ? data.readReceipts : true
+      );
     });
     return () => unsub();
   }, [currentUser]);
@@ -299,7 +301,7 @@ export default function ChatsPage({ defaultFilter = 'All' }: { defaultFilter?: '
       textToSend,
       replyTo
     );
-    if (!res.allowed) {
+    if (!res.ok) {
       showRestrictionToast(res.reason);
     }
   };

@@ -5,6 +5,9 @@ export interface AppUser {
   displayName: string;
   email: string;
   username?: string;
+  phoneNumber?: string;
+  phoneDigits?: string;
+  bio?: string;
   photoURL?: string;
   isOnline?: boolean;
   statusText?: string;

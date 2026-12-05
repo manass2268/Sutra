@@ -396,7 +396,7 @@ export default function ChatWindow({
     setFirstUnreadMsgId(null);
     scrollToLatest();
     const res = await sendAttachmentMessage(activeChat, senderIdentity, payload);
-    if (!res.allowed) {
+    if (!res.ok) {
       onShowNotice?.(res.reason);
     }
   };
@@ -719,7 +719,9 @@ export default function ChatWindow({
                     onClick={onToggleRightPanel}
                     title="Chat Info"
                     className={`p-2 sm:p-2.5 rounded-full transition-colors ${
-                      showRightPanel ? 'bg-[#00FF85]/15 text-[#00FF85]' : 'hover:bg-white/10 hover:text-white'
+                      showRightPanel
+                        ? 'bg-[#00FF85]/15 text-[#00FF85]'
+                        : 'hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <Info size={17} />
@@ -789,7 +791,9 @@ export default function ChatWindow({
                   const currentDateKey = getLocalDateKey(msgDate);
 
                   const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                  const prevDateKey = prevMsg ? getLocalDateKey(toMessageDate(prevMsg.createdAt)) : null;
+                  const prevDateKey = prevMsg
+                    ? getLocalDateKey(toMessageDate(prevMsg.createdAt))
+                    : null;
                   const isNewDay = currentDateKey !== prevDateKey;
                   const dateDividerLabel = isNewDay ? formatWhatsAppDateDivider(msgDate) : null;
 
@@ -846,7 +850,11 @@ export default function ChatWindow({
                       >
                         {isSelectMode && (
                           <span className="mr-auto text-[#00FF85] shrink-0">
-                            {isChecked ? <CheckSquare size={18} /> : <Square size={18} className="text-gray-500" />}
+                            {isChecked ? (
+                              <CheckSquare size={18} />
+                            ) : (
+                              <Square size={18} className="text-gray-500" />
+                            )}
                           </span>
                         )}
 
@@ -1009,7 +1017,9 @@ export default function ChatWindow({
                             <div
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const myEmoji = currentUserId ? msg.reactions?.[currentUserId] : undefined;
+                                const myEmoji = currentUserId
+                                  ? msg.reactions?.[currentUserId]
+                                  : undefined;
                                 if (myEmoji) onToggleReaction(msg.id, myEmoji);
                               }}
                               title="Click to remove your reaction"
@@ -1017,9 +1027,11 @@ export default function ChatWindow({
                                 isMe ? 'right-2' : 'left-2'
                               } px-1.5 py-0.5 rounded-full bg-[#0B1915] border border-white/15 text-xs flex items-center gap-1 shadow-md cursor-pointer transition hover:scale-105`}
                             >
-                              {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map((em) => (
-                                <span key={em}>{em}</span>
-                              ))}
+                              {Array.from(new Set(reactionEntries.map(([, emoji]) => emoji))).map(
+                                (em) => (
+                                  <span key={em}>{em}</span>
+                                )
+                              )}
                               {reactionEntries.length > 1 && (
                                 <span className="text-[10px] text-gray-300 font-semibold">
                                   {reactionEntries.length}

@@ -121,7 +121,9 @@ export default function ChatInfoPanel({
               <span>{sharedImages.length}</span>
               <ChevronRight
                 size={15}
-                className={`transition-transform ${expandedSection === 'media' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                className={`transition-transform ${
+                  expandedSection === 'media' ? 'rotate-90 text-[#00FF85]' : ''
+                }`}
               />
             </span>
           </button>
@@ -159,7 +161,9 @@ export default function ChatInfoPanel({
               <span>{pinnedMessages.length}</span>
               <ChevronRight
                 size={15}
-                className={`transition-transform ${expandedSection === 'pinned' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                className={`transition-transform ${
+                  expandedSection === 'pinned' ? 'rotate-90 text-[#00FF85]' : ''
+                }`}
               />
             </span>
           </button>
@@ -199,7 +203,9 @@ export default function ChatInfoPanel({
               <span>{starredMessages.length}</span>
               <ChevronRight
                 size={15}
-                className={`transition-transform ${expandedSection === 'starred' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                className={`transition-transform ${
+                  expandedSection === 'starred' ? 'rotate-90 text-[#00FF85]' : ''
+                }`}
               />
             </span>
           </button>
@@ -239,7 +245,9 @@ export default function ChatInfoPanel({
               <span>{sharedDocs.length}</span>
               <ChevronRight
                 size={15}
-                className={`transition-transform ${expandedSection === 'docs' ? 'rotate-90 text-[#00FF85]' : ''}`}
+                className={`transition-transform ${
+                  expandedSection === 'docs' ? 'rotate-90 text-[#00FF85]' : ''
+                }`}
               />
             </span>
           </button>

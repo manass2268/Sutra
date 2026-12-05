@@ -29,10 +29,12 @@ export interface AttachmentInput {
   fileSize: string;
 }
 
+export type ServiceActionResult = { ok: true } | { ok: false; reason: string };
+
 export async function validateMessagingAllowed(
   userId: string,
   chat: ChatRoom
-): Promise<{ allowed: true } | { allowed: false; reason: string }> {
+): Promise<ServiceActionResult> {
   const [meSnap, sysSnap] = await Promise.all([
     getDoc(doc(db, 'users', userId)),
     getDoc(doc(db, 'system', 'config')),
@@ -43,17 +45,17 @@ export async function validateMessagingAllowed(
 
   if (!isMeAdmin) {
     if (meData.isMuted === true) {
-      return { allowed: false, reason: 'Your messaging access is currently muted by the Admin.' };
+      return { ok: false, reason: 'Your messaging access is currently muted by the Admin.' };
     }
     if (sysSnap.exists() && sysSnap.data().allowMessaging === false) {
-      return { allowed: false, reason: 'Global messaging is temporarily paused by the Admin.' };
+      return { ok: false, reason: 'Global messaging is temporarily paused by the Admin.' };
     }
     if (chat.isLocked === true) {
-      return { allowed: false, reason: 'This chat room has been frozen by the Admin.' };
+      return { ok: false, reason: 'This chat room has been frozen by the Admin.' };
     }
   }
 
-  return { allowed: true };
+  return { ok: true };
 }
 
 export async function markChatAsRead(chatId: string, userId: string): Promise<void> {
@@ -79,7 +81,12 @@ export async function setChatTypingStatus(
 }
 
 export async function startDirectChat(
-  currentUser: { uid: string; displayName?: string | null; photoURL?: string | null; email?: string | null },
+  currentUser: {
+    uid: string;
+    displayName?: string | null;
+    photoURL?: string | null;
+    email?: string | null;
+  },
   targetUser: AppUser,
   existingChats: ChatRoom[]
 ): Promise<string> {
@@ -134,7 +141,12 @@ export async function startDirectChat(
 }
 
 export async function createGroupChat(
-  currentUser: { uid: string; displayName?: string | null; photoURL?: string | null; email?: string | null },
+  currentUser: {
+    uid: string;
+    displayName?: string | null;
+    photoURL?: string | null;
+    email?: string | null;
+  },
   groupName: string,
   selectedUsers: AppUser[]
 ): Promise<{ ok: true; chatId: string } | { ok: false; reason: string }> {
@@ -222,9 +234,9 @@ export async function sendTextMessage(
   sender: SenderIdentity,
   text: string,
   replyTo?: ReplyPreview | null
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<ServiceActionResult> {
   const check = await validateMessagingAllowed(sender.uid, chat);
-  if (!check.allowed) return check;
+  if (!check.ok) return check;
 
   await addDoc(collection(db, 'chats', chat.id, 'messages'), {
     text,
@@ -247,9 +259,9 @@ export async function sendAttachmentMessage(
   chat: ChatRoom,
   sender: SenderIdentity,
   attachment: AttachmentInput
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<ServiceActionResult> {
   const check = await validateMessagingAllowed(sender.uid, chat);
-  if (!check.allowed) return check;
+  if (!check.ok) return check;
 
   await addDoc(collection(db, 'chats', chat.id, 'messages'), {
     text: '',
@@ -305,7 +317,7 @@ export async function forwardMessages(
     if (!targetRoom) continue;
 
     const check = await validateMessagingAllowed(sender.uid, targetRoom);
-    if (!check.allowed) continue;
+    if (!check.ok) continue;
 
     let lastSummary = 'Forwarded message';
     for (const src of sourceMessages) {
@@ -338,7 +350,10 @@ export async function forwardMessages(
         (src.fileType === 'image' ? '📷 Photo' : `📎 ${src.fileName || 'Attachment'}`);
     }
 
-    await updateDoc(doc(db, 'chats', chatId), buildChatMetaUpdate(targetRoom, sender.uid, lastSummary));
+    await updateDoc(
+      doc(db, 'chats', chatId),
+      buildChatMetaUpdate(targetRoom, sender.uid, lastSummary)
+    );
     deliveredChats += 1;
   }
 
