@@ -5,17 +5,16 @@ export interface AppUser {
   displayName: string;
   email: string;
   username?: string;
-  phoneNumber?: string;
-  phoneDigits?: string;
   photoURL?: string;
-  bio?: string;
   isOnline?: boolean;
-  lastSeen?: any;
+  statusText?: string;
 }
 
-export interface UserPresenceInfo {
-  isOnline: boolean;
-  statusText: string;
+export interface ParticipantDetail {
+  displayName: string;
+  username?: string;
+  photoURL?: string;
+  email?: string;
 }
 
 export interface ReplyPreview {
@@ -24,15 +23,18 @@ export interface ReplyPreview {
   text: string;
 }
 
+export interface UserPresenceInfo {
+  isOnline: boolean;
+  lastSeen?: any;
+  statusText?: string;
+}
+
 export interface ChatRoom {
   id: string;
   name?: string;
   isGroup: boolean;
   participants: string[];
-  participantDetails?: Record<
-    string,
-    { displayName: string; username?: string; photoURL?: string; email?: string }
-  >;
+  participantDetails?: Record<string, ParticipantDetail>;
   lastMessage?: string;
   lastSenderId?: string;
   lastMessageStatus?: MessageStatus;
@@ -40,7 +42,10 @@ export interface ChatRoom {
   unreadCounts?: Record<string, number>;
   typingUsers?: Record<string, boolean>;
   updatedAt?: any;
+  createdAt?: any;
   createdBy?: string;
+  isPinned?: boolean;
+  isLocked?: boolean;
 }
 
 export interface Message {
@@ -49,12 +54,21 @@ export interface Message {
   senderId: string;
   senderName: string;
   senderPhoto?: string;
+  createdAt?: any;
   status?: MessageStatus;
   isDeleted?: boolean;
+  deleted?: boolean;
   deletedFor?: string[];
   reactions?: Record<string, string>;
   replyTo?: ReplyPreview | null;
-  createdAt?: any;
+  fileUrl?: string;
+  fileName?: string;
+  fileType?: 'image' | 'document';
+  fileSize?: string;
+  pinned?: boolean;
+  starredBy?: Record<string, boolean>;
+  editedAt?: any;
+  forwarded?: boolean;
 }
 
 export const slimScrollbar =
