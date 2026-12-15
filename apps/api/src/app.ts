@@ -1,21 +1,36 @@
 import express from 'express';
 import cors from 'cors';
-import userRoutes from './routes/userRoutes';
+import dotenv from 'dotenv';
+//import chatRoutes from './routes/chatRoutes';
+//import adminRoutes from './routes/adminRoutes';
+import mediaRoutes from './routes/mediaRoutes';
+
+dotenv.config();
 
 const app = express();
 
-app.use(cors({
-  origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  credentials: true
-}));
-app.use(express.json());
+export const allowedOrigins = (
+  process.env.CLIENT_ORIGIN || 'http://localhost:5173,https://sutraa-web.vercel.app'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
 
-// Health Check
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'OK', message: 'SUTRAA Firebase-First Backend is running!' });
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '10mb' }));
+
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'sutraa-api', timestamp: new Date().toISOString() });
 });
 
-// API Routes
-app.use('/api/users', userRoutes);
+//app.use('/api', chatRoutes);
+app.use('/api/media', mediaRoutes);
+//app.use('/api/admin', adminRoutes);
 
 export default app;

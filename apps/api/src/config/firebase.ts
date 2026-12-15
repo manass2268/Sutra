@@ -1,30 +1,38 @@
+import 'dotenv/config';
 import admin from 'firebase-admin';
-import { getFirestore, Firestore } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 
 let dbInstance: Firestore | null = null;
 
 export const initFirebaseAdmin = () => {
   if (!admin.apps.length) {
+    const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || 'sutra-1bdf3';
     const safeClientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
     const safePrivateKey = process.env.FIREBASE_PRIVATE_KEY
       ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n').replace(/"/g, '').trim()
       : undefined;
 
-    admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId: "sutra-1bdf3",
-        clientEmail: safeClientEmail,
-        privateKey: safePrivateKey,
-      }),
-      projectId: "sutra-1bdf3",
-    });
-    console.log('Firebase Admin Initialized for project: sutra-1bdf3');
+    if (safeClientEmail && safePrivateKey) {
+      admin.initializeApp({
+        credential: admin.credential.cert({
+          projectId,
+          clientEmail: safeClientEmail,
+          privateKey: safePrivateKey,
+        }),
+        projectId,
+      });
+    } else {
+      admin.initializeApp({ projectId });
+    }
+
+    console.log(`Firebase Admin Initialized for project: ${projectId}`);
   }
 };
 
-export const getFirestoreDB = () => {
+export const getFirestoreDB = (): Firestore => {
+  initFirebaseAdmin();
   if (!dbInstance) {
-    
     dbInstance = getFirestore(admin.app(), 'default');
     dbInstance.settings({
       ignoreUndefinedProperties: true,
@@ -33,6 +41,18 @@ export const getFirestoreDB = () => {
   return dbInstance;
 };
 
-export const getFirebaseAuth = () => admin.auth();
+export const getFirebaseAuth = () => {
+  initFirebaseAdmin();
+  return admin.auth();
+};
+
+export const getFirebaseMessaging = (): Messaging => {
+  initFirebaseAdmin();
+  return getMessaging(admin.app());
+};
+
+export const adminAuth = getFirebaseAuth();
+export const adminDb = getFirestoreDB();
+export const adminMessaging = getFirebaseMessaging();
 
 export default admin;
